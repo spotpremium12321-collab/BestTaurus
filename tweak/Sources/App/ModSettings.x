@@ -28,9 +28,6 @@
 #import "App/About/About.h"
 #import "Pages.h"
 
-static const CGFloat kRowHeight = 56;
-static char kRowKey, kInsetKey;
-
 // The Misc page's switch that hides the Discord banner row in modSettingsPage below.
 #define SGKeyHideDiscordBanner @"spotifyglass.hide.discordBanner"
 
@@ -384,71 +381,6 @@ static UIViewController *modSettingsPage(void) {
     return [[SGTaurusSettingsPage alloc] initWithSections:sections];
 }
 
-#pragma mark - row in the settings list
-
-@interface SGModSettingsRow : UIControl
-@property (nonatomic) BOOL drawer;
-@end
-
-@implementation SGModSettingsRow {
-    UIImageView *_icon;
-    UILabel *_title;
-    UIImageView *_chevron;
-}
-
-- (instancetype)initWithFrame:(CGRect)frame {
-    if (!(self = [super initWithFrame:frame])) return nil;
-    _icon = SGSymbolView(@"slider.horizontal.3", 20, UIImageSymbolWeightRegular, 24);
-    _title = [UILabel new];
-    _title.text = @"taurus settings";
-    _title.textColor = UIColor.whiteColor;
-    _chevron = SGSymbolView(@"chevron.right", 11, UIImageSymbolWeightSemibold, 12);
-    for (UIView *v in @[_icon, _title, _chevron]) [self addSubview:v];
-    [self addTarget:self action:@selector(open) forControlEvents:UIControlEventTouchUpInside];
-    return self;
-}
-
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    _title.font = SGTitleFont();
-    CGFloat width = self.bounds.size.width, height = self.bounds.size.height, lead = self.drawer ? 4 : 0;
-    _icon.frame = CGRectMake(12 + lead, (height - 24) / 2, 24, 24);
-    _title.frame = CGRectMake(48 + lead, 0, width - 96, height);
-    _chevron.frame = CGRectMake(width - 24, (height - 12) / 2, 12, 12);
-    _chevron.hidden = self.drawer;
-}
-
-- (void)setHighlighted:(BOOL)highlighted {
-    [super setHighlighted:highlighted];
-    self.alpha = highlighted ? 0.5 : 1;
-}
-
-static UINavigationController *navigationIn(UIViewController *page) {
-    if ([page isKindOfClass:UINavigationController.class]) return (UINavigationController *)page;
-    for (UIViewController *child in page.childViewControllers) {
-        UINavigationController *found = navigationIn(child);
-        if (found) return found;
-    }
-    return nil;
-}
-
-- (void)open {
-    UIViewController *owner = nil;
-    for (UIResponder *r = self; r && !owner; r = r.nextResponder) {
-        if ([r isKindOfClass:UIViewController.class]) owner = (UIViewController *)r;
-    }
-    UIViewController *presenting = self.drawer ? owner.presentingViewController : nil;
-    if (presenting) {
-        [presenting dismissViewControllerAnimated:YES completion:^{
-            SGShowPage(navigationIn(presenting).topViewController ?: presenting, modSettingsPage());
-        }];
-        return;
-    }
-    SGShowPage(owner, modSettingsPage());
-}
-
-@end
-
 // The tab bar's controller holds no stack itself; the selected tab's sits among its parent's children.
 void SGOpenModSettings(UIView *source) {
     UIViewController *owner = nil;
@@ -459,34 +391,6 @@ void SGOpenModSettings(UIView *source) {
     for (UIViewController *page = owner; page && !nav; page = page.parentViewController) nav = navigationIn(page);
     SGShowPage(nav.topViewController ?: SGTopController(), modSettingsPage());
 }
-
-static void placeRow(UICollectionView *list, SGModSettingsRow *row) {
-    SGAdoptFonts(list, row);
-    CGFloat bottom = list.contentSize.height;
-    row.hidden = !row.drawer && bottom <= 0;
-    row.frame = CGRectMake(0, row.drawer ? -kRowHeight : bottom, list.bounds.size.width, kRowHeight);
-
-    UIEdgeInsets inset = list.contentInset;
-    NSValue *applied = objc_getAssociatedObject(list, &kInsetKey);
-    if (applied && UIEdgeInsetsEqualToEdgeInsets(inset, applied.UIEdgeInsetsValue)) return;
-    if (row.drawer) inset.top += kRowHeight;
-    else inset.bottom += kRowHeight;
-    objc_setAssociatedObject(list, &kInsetKey, [NSValue valueWithUIEdgeInsets:inset], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    list.contentInset = inset;
-}
-
-static SGModSettingsRow *ensureDrawerRow(UICollectionView *list) {
-    SGModSettingsRow *row = objc_getAssociatedObject(list, &kRowKey);
-    if (!row) {
-        row = [[SGModSettingsRow alloc] initWithFrame:CGRectZero];
-        row.drawer = YES;
-        objc_setAssociatedObject(list, &kRowKey, row, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    if (row.superview != list) [list addSubview:row];
-    return row;
-}
-
-// The "taurus settings" row is injected into the drawer only; Spotify's own Settings list stays untouched.
 
 static UIColor *planBadgeColor(void) {
     if (!SGRedesignedUI()) return SGGreen();
@@ -514,7 +418,7 @@ static BOOL isSidebarBadgeText(NSString *text) {
 static BOOL isDrawerBadgeLabel(UILabel *label) {
     for (UIView *view = label; view; view = view.superview) {
         if (view == sg_drawerRoot ||
-            [NSStringFromClass(view.class) containsString:@"SideDrawerListCollectionView"]) return YES;
+            [NSStringFromClass(view.class) containsString:@"SideDrawer"]) return YES;
     }
     return NO;
 }
@@ -585,6 +489,12 @@ static void stylePlanBadgeLabel(UILabel *label) {
         badge.layer.backgroundColor = color.CGColor;
         badge.layer.cornerRadius = MIN(8, CGRectGetHeight(badge.bounds) / 2);
         badge.layer.masksToBounds = YES;
+        if (!objc_getAssociatedObject(badge, &kBadgeTapKey)) {
+            badge.userInteractionEnabled = YES;
+            UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:SGBadgeTap.class action:@selector(tapped:)];
+            [badge addGestureRecognizer:tap];
+            objc_setAssociatedObject(badge, &kBadgeTapKey, tap, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
     }
 }
 
@@ -640,11 +550,19 @@ static void unhidePremiumTagIfNeeded(UILabel *label) {
     }
 }
 
+static BOOL isGreenText(UIColor *color) {
+    if (!color) return NO;
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    if (![color getRed:&r green:&g blue:&b alpha:&a]) return NO;
+    return a > 0.5 && g > 0.6 && g > r + 0.2 && g > b + 0.2;
+}
+
 static void hidePremiumTagsIn(UIView *root) {
     SGForEachView(root, ^(UIView *view) {
         if (![view isKindOfClass:UILabel.class]) return;
         UILabel *label = (UILabel *)view;
-        if ([label.text isEqualToString:@"Premium"]) hidePremiumTag(label);
+        if ([label.text isEqualToString:@"Premium"] &&
+            (isInsideMediaQualityPage(label) || isGreenText(label.textColor))) hidePremiumTag(label);
     });
 }
 
@@ -673,7 +591,7 @@ static char kBadgeTextGuardKey;
     if (isBadgePlanText(text) && isDrawerBadgeLabel(self)) {
         stylePlanBadgeLabel(self);
     } else if ([text isEqualToString:@"Premium"]) {
-        if (isInsideMediaQualityPage(self)) hidePremiumTag(self);
+        if (isInsideMediaQualityPage(self) || isGreenText(self.textColor)) hidePremiumTag(self);
         else unhidePremiumTagIfNeeded(self);
     } else {
         unhidePremiumTagIfNeeded(self);
@@ -681,21 +599,27 @@ static char kBadgeTextGuardKey;
 }
 - (void)setAttributedText:(NSAttributedString *)text {
     %orig;
-    if ([text.string isEqualToString:@"Premium"] && isInsideMediaQualityPage(self)) hidePremiumTag(self);
+    if ([text.string isEqualToString:@"Premium"] &&
+        (isInsideMediaQualityPage(self) || isGreenText(self.textColor))) hidePremiumTag(self);
+}
+// Style the badge the moment it joins the drawer's hierarchy, before its first draw.
+- (void)didMoveToWindow {
+    %orig;
+    if (self.window && isPlanBadgeLabel(self) && isDrawerBadgeLabel(self)) stylePlanBadgeLabel(self);
 }
 %end
 
-// Keep the drawer's plan badge and the Taurus settings row current as Spotify rebuilds its view.
+// Keep the drawer's plan badge current as Spotify rebuilds its view, and style it before first draw.
 %hook _TtC23SideDrawer_ListPageImpl18ListViewController
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    sg_drawerRoot = ((UIViewController *)self).view;
+    updatePlanBadge(sg_drawerRoot);
+}
 - (void)viewDidLayoutSubviews {
     %orig;
     sg_drawerRoot = ((UIViewController *)self).view;
     updatePlanBadge(sg_drawerRoot);
-    SGForEachView(sg_drawerRoot, ^(UIView *view) {
-        if (![view isKindOfClass:UICollectionView.class] ||
-            ![NSStringFromClass(view.class) containsString:@"SideDrawerListCollectionView"]) return;
-        ensureDrawerRow((UICollectionView *)view);
-    });
 }
 // Selecting the "Your plan" row where its badge sits opens the badge's page, not Spotify's plan page.
 - (void)collectionView:(UICollectionView *)collectionView didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
@@ -703,6 +627,7 @@ static char kBadgeTextGuardKey;
     __block BOOL badge = NO;
     SGForEachView(cell, ^(UIView *view) {
         if (objc_getAssociatedObject(view, &kPlanBadgeLabelKey)) badge = YES;
+        if ([view isKindOfClass:UILabel.class] && isSidebarBadgeText(((UILabel *)view).text)) badge = YES;
     });
     if (badge) {
         [SGBadgeTap openFrom:cell];
@@ -716,19 +641,20 @@ static char kBadgeTextGuardKey;
 %hook UICollectionView
 - (void)layoutSubviews {
     %orig;
-    SGModSettingsRow *row = objc_getAssociatedObject(self, &kRowKey);
-    BOOL drawerList = [NSStringFromClass(self.class) containsString:@"SideDrawerListCollectionView"];
-    if (drawerList) updatePlanBadge(self);
-    if (!row && drawerList)
-        row = ensureDrawerRow(self);
-    if (row && row.superview != self) [self addSubview:row];
-    if (row) placeRow(self, row);
+    if ([NSStringFromClass(self.class) containsString:@"SideDrawer"]) updatePlanBadge(self);
     // Catch the Media quality page's "Premium" tags even if their labels were filled before they joined the page.
     if (isInsideMediaQualityPage(self)) hidePremiumTagsIn(self);
 }
 %end
 
 %hook UITableView
+- (void)layoutSubviews {
+    %orig;
+    if (isInsideMediaQualityPage(self)) hidePremiumTagsIn(self);
+}
+%end
+
+%hook UIScrollView
 - (void)layoutSubviews {
     %orig;
     if (isInsideMediaQualityPage(self)) hidePremiumTagsIn(self);

@@ -269,5 +269,5 @@ UIViewController *SGIndividualBenefitsPage(void) {
         row.symbol = @"checkmark";
         [rows addObject:row];
     }
-    return [[SGBenefitsPage alloc] initWithTitle:nil intro:nil sections:@[SGSection(nil, rows)] footer:nil];
+    return [[SGBenefitsPage alloc] initWithTitle:@"Your Premium" intro:nil sections:@[SGSection(nil, rows)] footer:nil];
 }
