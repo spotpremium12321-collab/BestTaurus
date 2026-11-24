@@ -463,3 +463,90 @@ NSData *SGPatchCustomize(NSData *body) {
 NSData *SGPatchBootstrap(NSData *body) {
     return SGPBEdit(body, @[@2, @1, @1, @1], ^NSData *(NSData *ucs) { return patchUcs(ucs); });
 }
+
+#pragma mark - plan badge, plan row, plan overview
+
+// The badge's text: the same key and default as the sidebar badge setting (App/Pages.h), read here
+// because Shared may not import App.
+static NSString *planBadgeName(void) {
+    NSString *text = [NSUserDefaults.standardUserDefaults stringForKey:@"spotifyglass.sidebarBadgeText"];
+    return text.length ? text : @"Individual";
+}
+
+static NSString *const kPlanGreen = @"#1ED760";
+
+// YourPremiumBadge: 1 name, 2 version, 3 colorCode. The drawer badge renders this from the network,
+// so it says the plan name on the first frame — no free-plan text ever drawn, no flicker.
+NSData *SGPatchPremiumBadge(NSData *body) {
+    return SGPBSerialize(@[
+        SGPBString(1, planBadgeName()),
+        SGPBVarint(2, 2),
+        SGPBString(3, kPlanGreen),
+    ]);
+}
+
+// PremiumPlanRow: rewrite 3 planName, 4 colorCode, 18 planIdentifier; every other field as sent.
+NSData *SGPatchPremiumPlanRow(NSData *body) {
+    NSMutableArray<SGPBField *> *fields = SGPBParse(body);
+    if (!fields) return nil;
+    NSMutableArray<SGPBField *> *out = [NSMutableArray array];
+    for (SGPBField *field in fields) {
+        if (field.number == 3 || field.number == 4 || field.number == 18) continue;
+        [out addObject:field];
+    }
+    NSString *name = planBadgeName();
+    [out addObject:SGPBString(3, name)];
+    [out addObject:SGPBString(4, kPlanGreen)];
+    [out addObject:SGPBString(18, name)];
+    return SGPBSerialize(out);
+}
+
+// One benefit of the plan overview's list: Feature 1 icon (1 = check), 2 description, 4 color.
+static NSData *planFeature(NSString *description) {
+    return SGPBSerialize(@[
+        SGPBVarint(1, 1),
+        SGPBString(2, description),
+        SGPBString(4, kPlanGreen),
+    ]);
+}
+
+// SpotifyPlan: 1 subscription, 2 notice, 3 actions. SubscriptionInfo: 1 planType, 2 planVariant,
+// 3 planName, 4 planCategory, 5 colorCode, 20 features. Rewrites the subscription so the Your
+// Premium page names the plan and lists its benefits; the notice and actions stay as sent.
+NSData *SGPatchPlanOverview(NSData *body) {
+    NSMutableArray<SGPBField *> *fields = SGPBParse(body);
+    if (!fields) return nil;
+    static NSString *const benefits[] = {
+        @"Ad-free music listening",
+        @"Download to listen offline",
+        @"Play songs in any order",
+        @"High audio quality",
+        @"Listen with friends in real time",
+        @"Organise listening queue",
+    };
+    NSString *name = planBadgeName();
+    NSMutableArray<SGPBField *> *sub = [NSMutableArray array];
+    [sub addObject:SGPBVarint(1, 2)];          // planType
+    [sub addObject:SGPBVarint(2, 2)];          // planVariant: subscription
+    [sub addObject:SGPBString(3, name)];       // planName
+    [sub addObject:SGPBString(4, name)];       // planCategory
+    [sub addObject:SGPBString(5, kPlanGreen)]; // colorCode
+    for (size_t i = 0; i < sizeof(benefits) / sizeof(benefits[0]); i++)
+        [sub addObject:SGPBBytes(20, planFeature(benefits[i]))];
+    NSData *subscription = SGPBSerialize(sub);
+
+    NSMutableArray<SGPBField *> *out = [NSMutableArray array];
+    BOOL hasSubscription = NO;
+    for (SGPBField *field in fields) {
+        if (field.number == 1 && field.wire == 2) {
+            if (!hasSubscription) {
+                [out addObject:SGPBBytes(1, subscription)];
+                hasSubscription = YES;
+            }
+            continue;
+        }
+        [out addObject:field];
+    }
+    if (!hasSubscription) [out addObject:SGPBBytes(1, subscription)];
+    return SGPBSerialize(out);
+}

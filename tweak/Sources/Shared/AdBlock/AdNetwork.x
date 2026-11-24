@@ -31,6 +31,13 @@ static BOOL has(NSString *text, NSString *needle) {
 static BOOL isBootstrap(NSString *path) { return has(path, @"v1/bootstrap"); }
 static BOOL isCustomize(NSString *path) { return has(path, @"v1/customize"); }
 
+// The plan endpoints: the drawer's badge, its plan row and the Your Premium page's data, rewritten
+// by Premium.m so the badge reads the plan name on the first frame.
+static BOOL isPlanBadge(NSString *path) { return has(path, @"getyourpremiumbadge"); }
+static BOOL isPlanRow(NSString *path) { return has(path, @"getpremiumplanrow"); }
+static BOOL isPlanOverview(NSString *path) { return has(path, @"getplanoverview"); }
+static BOOL isPlan(NSString *path) { return isPlanBadge(path) || isPlanRow(path) || isPlanOverview(path); }
+
 // The feeds Home, Search and the page under the player are built from. casita/v1/feeds is the flat
 // list of tab chips, not sections.
 static BOOL isFeed(NSString *path) {
@@ -94,6 +101,7 @@ static SGNet classify(NSURL *url) {
     if (ads && isAd(url, path)) return SGNetBlock;
     if (premium && elapsed() > 30 && isRefetch(path)) return SGNetBlock;
     if (premium && (isBootstrap(path) || isCustomize(path))) return SGNetPatch;
+    if (premium && isPlan(path)) return SGNetPatch;
     if (ads && isFeed(path)) return SGNetPatch;
     return SGNetPass;
 }
@@ -119,6 +127,9 @@ static NSData *blockedReply(NSString *path) {
 
 static NSData *patched(NSURL *url, NSData *body) {
     NSString *path = url.path.lowercaseString ?: @"";
+    if (isPlanBadge(path)) return SGPatchPremiumBadge(body);
+    if (isPlanRow(path)) return SGPatchPremiumPlanRow(body);
+    if (isPlanOverview(path)) return SGPatchPlanOverview(body);
     if (isFeed(path)) return SGStripFeed(body);
     SGAdBlockSawOne(@"Config rewrites");
     NSData *result = isBootstrap(path) ? SGPatchBootstrap(body) : SGPatchCustomize(body);
