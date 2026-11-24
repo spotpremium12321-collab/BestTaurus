@@ -381,6 +381,15 @@ static UIViewController *modSettingsPage(void) {
     return [[SGTaurusSettingsPage alloc] initWithSections:sections];
 }
 
+static UINavigationController *navigationIn(UIViewController *page) {
+    if ([page isKindOfClass:UINavigationController.class]) return (UINavigationController *)page;
+    for (UIViewController *child in page.childViewControllers) {
+        UINavigationController *found = navigationIn(child);
+        if (found) return found;
+    }
+    return nil;
+}
+
 // The tab bar's controller holds no stack itself; the selected tab's sits among its parent's children.
 void SGOpenModSettings(UIView *source) {
     UIViewController *owner = nil;
