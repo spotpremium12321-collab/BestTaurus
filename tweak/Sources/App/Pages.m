@@ -204,7 +204,7 @@ static UIImage *SGSpotifyMarkImage(void) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     CGFloat width = self.tableView.bounds.size.width;
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 190)];
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 320)];
     header.backgroundColor = SGPageBackground();
     header.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
 
@@ -220,7 +220,20 @@ static UIImage *SGSpotifyMarkImage(void) {
     plan.textColor = SGGreen();
     plan.font = [UIFont systemFontOfSize:32 weight:UIFontWeightBold];
 
-    UILabel *snapshot = [[UILabel alloc] initWithFrame:CGRectMake(20, 118, width - 40, 28)];
+    // The promo banner between the plan name and the benefits, same card as the reference page.
+    UIView *banner = [[UIView alloc] initWithFrame:CGRectMake(20, 108, width - 40, 92)];
+    banner.backgroundColor = SGCardBackground();
+    banner.layer.cornerRadius = 12;
+    banner.layer.masksToBounds = YES;
+    UILabel *promo = [[UILabel alloc] initWithFrame:CGRectMake(16, 0, banner.bounds.size.width - 32, banner.bounds.size.height)];
+    promo.numberOfLines = 0;
+    promo.text = @"Spotify Premium for 12 months only £30 for this week.";
+    promo.textColor = UIColor.whiteColor;
+    promo.font = [UIFont systemFontOfSize:22 weight:UIFontWeightBold];
+    promo.textAlignment = NSTextAlignmentCenter;
+    [banner addSubview:promo];
+
+    UILabel *snapshot = [[UILabel alloc] initWithFrame:CGRectMake(20, 216, width - 40, 28)];
     snapshot.text = @"Snapshot of your benefits";
     snapshot.textColor = UIColor.whiteColor;
     snapshot.font = [UIFont systemFontOfSize:22 weight:UIFontWeightBold];
@@ -228,6 +241,7 @@ static UIImage *SGSpotifyMarkImage(void) {
     [header addSubview:mark];
     [header addSubview:wordmark];
     [header addSubview:plan];
+    [header addSubview:banner];
     [header addSubview:snapshot];
     self.tableView.tableHeaderView = header;
 

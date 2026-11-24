@@ -38,6 +38,13 @@ void SGResetAdBlock(void);
 NSData *SGPatchCustomize(NSData *body);
 NSData *SGPatchBootstrap(NSData *body);
 
+// Premium.m: the plan badge (GetYourPremiumBadge), the drawer's plan row (v1/GetPremiumPlanRow) and
+// the Your Premium page's data (GetPlanOverview), rewritten so the badge reads the plan name from the
+// first render and the page lists the plan's benefits. nil when the bytes do not parse.
+NSData *SGPatchPremiumBadge(NSData *body);
+NSData *SGPatchPremiumPlanRow(NSData *body);
+NSData *SGPatchPlanOverview(NSData *body);
+
 // Feeds.m: a browsita, casita or scrollsita feed with its ad sections taken out; nil when there
 // were none, or the bytes were not the shape expected.
 NSData *SGStripFeed(NSData *body);
