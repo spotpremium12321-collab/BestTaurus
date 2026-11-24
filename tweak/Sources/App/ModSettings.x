@@ -526,10 +526,19 @@ static BOOL isPlanBadgeLabel(UILabel *label) {
 // Tapping the plan badge opens the Individual benefits page instead of Spotify's plan page.
 @interface SGBadgeTap : NSObject
 + (void)tapped:(UITapGestureRecognizer *)gesture;
++ (void)openFrom:(UIView *)view;
 @end
 
 @implementation SGBadgeTap
 + (void)tapped:(UITapGestureRecognizer *)gesture {
+    [self openFrom:gesture.view];
+}
++ (void)openFrom:(UIView *)view {
+    // A tap can arrive both as the label's gesture and as the cell's selection; open once.
+    static CFTimeInterval lastOpen;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - lastOpen < 1.0) return;
+    lastOpen = now;
     UIViewController *owner = nil;
     for (UIResponder *r = gesture.view; r && !owner; r = r.nextResponder) {
         if ([r isKindOfClass:UIViewController.class]) owner = (UIViewController *)r;
@@ -629,6 +638,14 @@ static void unhidePremiumTagIfNeeded(UILabel *label) {
             if (sibling != label && [sibling isKindOfClass:UIImageView.class]) sibling.alpha = 1;
         }
     }
+}
+
+static void hidePremiumTagsIn(UIView *root) {
+    SGForEachView(root, ^(UIView *view) {
+        if (![view isKindOfClass:UILabel.class]) return;
+        UILabel *label = (UILabel *)view;
+        if ([label.text isEqualToString:@"Premium"]) hidePremiumTag(label);
+    });
 }
 
 static BOOL isBadgePlanText(NSString *text) {

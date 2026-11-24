@@ -196,10 +196,10 @@ static UIImage *SGSpotifyMarkImage(void) {
     }];
 }
 
-@interface SGIndividualBenefitsPage : SGModPage
+@interface SGBenefitsPage : SGModPage
 @end
 
-@implementation SGIndividualBenefitsPage
+@implementation SGBenefitsPage
 
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -269,5 +269,5 @@ UIViewController *SGIndividualBenefitsPage(void) {
         row.symbol = @"checkmark";
         [rows addObject:row];
     }
-    return [[SGIndividualBenefitsPage alloc] initWithTitle:nil intro:nil sections:@[SGSection(nil, rows)] footer:nil];
+    return [[SGBenefitsPage alloc] initWithTitle:nil intro:nil sections:@[SGSection(nil, rows)] footer:nil];
 }
