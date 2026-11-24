@@ -540,7 +540,7 @@ static BOOL isPlanBadgeLabel(UILabel *label) {
     if (now - lastOpen < 1.0) return;
     lastOpen = now;
     UIViewController *owner = nil;
-    for (UIResponder *r = gesture.view; r && !owner; r = r.nextResponder) {
+    for (UIResponder *r = view; r && !owner; r = r.nextResponder) {
         if ([r isKindOfClass:UIViewController.class]) owner = (UIViewController *)r;
     }
     if (!owner) owner = SGTopController();
