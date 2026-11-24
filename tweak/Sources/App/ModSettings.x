@@ -486,42 +486,7 @@ static SGModSettingsRow *ensureDrawerRow(UICollectionView *list) {
     return row;
 }
 
-static UIViewController *settingsListIn(UIViewController *page, Class kind) {
-    if ([page isKindOfClass:kind]) return page;
-    for (UIViewController *child in page.childViewControllers) {
-        UIViewController *found = settingsListIn(child, kind);
-        if (found) return found;
-    }
-    return nil;
-}
-
-static BOOL isSettingsRoot(UIViewController *list) {
-    for (UIViewController *page in list.navigationController.viewControllers) {
-        UIViewController *found = settingsListIn(page, list.class);
-        if (found) return found == list;
-    }
-    return YES;
-}
-
-%hook _TtC21Settings_PlatformImpl26SettingsListViewController
-- (void)viewDidLayoutSubviews {
-    %orig;
-    BOOL root = isSettingsRoot((UIViewController *)self);
-    for (UIView *sub in ((UIViewController *)self).view.subviews) {
-        if (![sub isKindOfClass:UICollectionView.class]) continue;
-        SGModSettingsRow *row = objc_getAssociatedObject(sub, &kRowKey);
-        if (!root) {
-            [row removeFromSuperview];
-            objc_setAssociatedObject(sub, &kRowKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            continue;
-        }
-        if (row) continue;
-        row = [[SGModSettingsRow alloc] initWithFrame:CGRectZero];
-        objc_setAssociatedObject(sub, &kRowKey, row, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [sub addSubview:row];
-    }
-}
-%end
+// The "taurus settings" row is injected into the drawer only; Spotify's own Settings list stays untouched.
 
 static UIColor *planBadgeColor(void) {
     if (!SGRedesignedUI()) return SGGreen();
@@ -537,12 +502,13 @@ static char kPlanBadgeLabelKey;
 
 static NSString *sidebarBadgeText(void) {
     NSString *text = [NSUserDefaults.standardUserDefaults stringForKey:SGKeySidebarBadgeText];
-    return text.length ? text : @"Taurus";
+    return text.length ? text : @"Individual";
 }
 
 static BOOL isSidebarBadgeText(NSString *text) {
     return [text isEqualToString:@"Spotify Free"] || [text isEqualToString:@"Taurine"]
-        || [text isEqualToString:@"Taurus"] || [text isEqualToString:sidebarBadgeText()];
+        || [text isEqualToString:@"Taurus"] || [text isEqualToString:@"Individual"]
+        || [text isEqualToString:sidebarBadgeText()];
 }
 
 static BOOL isDrawerBadgeLabel(UILabel *label) {
@@ -557,6 +523,31 @@ static BOOL isPlanBadgeLabel(UILabel *label) {
     return objc_getAssociatedObject(label, &kPlanBadgeLabelKey) != nil || isSidebarBadgeText(label.text);
 }
 
+// Tapping the plan badge opens the Individual benefits page instead of Spotify's plan page.
+@interface SGBadgeTap : NSObject
++ (void)tapped:(UITapGestureRecognizer *)gesture;
+@end
+
+@implementation SGBadgeTap
++ (void)tapped:(UITapGestureRecognizer *)gesture {
+    UIViewController *owner = nil;
+    for (UIResponder *r = gesture.view; r && !owner; r = r.nextResponder) {
+        if ([r isKindOfClass:UIViewController.class]) owner = (UIViewController *)r;
+    }
+    if (!owner) owner = SGTopController();
+    UIViewController *presenting = owner.presentingViewController;
+    if (presenting) {
+        [presenting dismissViewControllerAnimated:YES completion:^{
+            SGShowPage(navigationIn(presenting).topViewController ?: presenting, SGIndividualBenefitsPage());
+        }];
+        return;
+    }
+    SGShowPage(owner, SGIndividualBenefitsPage());
+}
+@end
+
+static char kBadgeTapKey;
+
 static void stylePlanBadgeLabel(UILabel *label) {
     UIColor *color = planBadgeColor();
     CGFloat red = 0, green = 0, blue = 0, alpha = 0;
@@ -569,6 +560,12 @@ static void stylePlanBadgeLabel(UILabel *label) {
     label.layer.cornerRadius = MIN(8, CGRectGetHeight(label.bounds) / 2);
     label.clipsToBounds = YES;
     objc_setAssociatedObject(label, &kPlanBadgeLabelKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!objc_getAssociatedObject(label, &kBadgeTapKey)) {
+        label.userInteractionEnabled = YES;
+        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:SGBadgeTap.class action:@selector(tapped:)];
+        [label addGestureRecognizer:tap];
+        objc_setAssociatedObject(label, &kBadgeTapKey, tap, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
 
     CGRect labelBounds = label.bounds;
     for (UIView *badge = label.superview; badge && badge != sg_drawerRoot; badge = badge.superview) {
@@ -591,13 +588,83 @@ static void updatePlanBadge(UIView *root) {
     });
 }
 
+// The green "Premium" tag beside "Very high" on Settings > Media quality: hidden wherever it appears there.
+static BOOL isInsideMediaQualityPage(UIResponder *responder) {
+    for (UIResponder *r = responder; r; r = r.nextResponder) {
+        if ([r isKindOfClass:UIViewController.class] &&
+            [NSStringFromClass(r.class).lowercaseString containsString:@"mediaquality"]) return YES;
+    }
+    return NO;
+}
+
+static char kPremiumTagKey;
+
+static void hidePremiumTag(UILabel *label) {
+    if (objc_getAssociatedObject(label, &kPremiumTagKey)) return;
+    objc_setAssociatedObject(label, &kPremiumTagKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    label.alpha = 0;
+    label.userInteractionEnabled = NO;
+    UIView *container = label.superview;
+    if (container && [container isKindOfClass:UIStackView.class]) {
+        for (UIView *sibling in container.subviews) {
+            if (sibling != label && [sibling isKindOfClass:UIImageView.class]) sibling.alpha = 0;
+        }
+        container.alpha = 0;
+    } else if (container) {
+        for (UIView *sibling in container.subviews) {
+            if (sibling != label && [sibling isKindOfClass:UIImageView.class]) sibling.alpha = 0;
+        }
+    }
+}
+
+static void unhidePremiumTagIfNeeded(UILabel *label) {
+    if (!objc_getAssociatedObject(label, &kPremiumTagKey)) return;
+    objc_setAssociatedObject(label, &kPremiumTagKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    label.alpha = 1;
+    label.userInteractionEnabled = YES;
+    UIView *container = label.superview;
+    if (container) {
+        container.alpha = 1;
+        for (UIView *sibling in container.subviews) {
+            if (sibling != label && [sibling isKindOfClass:UIImageView.class]) sibling.alpha = 1;
+        }
+    }
+}
+
+static BOOL isBadgePlanText(NSString *text) {
+    return [text isEqualToString:@"Spotify Free"] || [text isEqualToString:@"Taurine"]
+        || [text isEqualToString:@"Taurus"] || [text isEqualToString:@"Individual"];
+}
+
+static char kBadgeTextGuardKey;
+
 %hook UILabel
 - (void)setText:(NSString *)text {
+    if (objc_getAssociatedObject(self, &kBadgeTextGuardKey)) {
+        %orig;
+        return;
+    }
+    if (isBadgePlanText(text) && isDrawerBadgeLabel(self)) {
+        // Swap the text before it is ever drawn, so the badge never flashes "Spotify Free" first.
+        objc_setAssociatedObject(self, &kBadgeTextGuardKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [self setText:sidebarBadgeText()];
+        objc_setAssociatedObject(self, &kBadgeTextGuardKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        stylePlanBadgeLabel(self);
+        return;
+    }
     %orig;
-    if (![text isEqualToString:@"Spotify Free"] && ![text isEqualToString:@"Taurine"] &&
-        ![text isEqualToString:@"Taurus"]) return;
-    if (!isDrawerBadgeLabel(self)) return;
-    stylePlanBadgeLabel(self);
+    if (isBadgePlanText(text) && isDrawerBadgeLabel(self)) {
+        stylePlanBadgeLabel(self);
+    } else if ([text isEqualToString:@"Premium"]) {
+        if (isInsideMediaQualityPage(self)) hidePremiumTag(self);
+        else unhidePremiumTagIfNeeded(self);
+    } else {
+        unhidePremiumTagIfNeeded(self);
+    }
+}
+- (void)setAttributedText:(NSAttributedString *)text {
+    %orig;
+    if ([text.string isEqualToString:@"Premium"] && isInsideMediaQualityPage(self)) hidePremiumTag(self);
 }
 %end
 
@@ -613,6 +680,19 @@ static void updatePlanBadge(UIView *root) {
         ensureDrawerRow((UICollectionView *)view);
     });
 }
+// Selecting the "Your plan" row where its badge sits opens the badge's page, not Spotify's plan page.
+- (void)collectionView:(UICollectionView *)collectionView didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
+    UICollectionViewCell *cell = [collectionView cellForItemAtIndexPath:indexPath];
+    __block BOOL badge = NO;
+    SGForEachView(cell, ^(UIView *view) {
+        if (objc_getAssociatedObject(view, &kPlanBadgeLabelKey)) badge = YES;
+    });
+    if (badge) {
+        [SGBadgeTap openFrom:cell];
+        return;
+    }
+    %orig;
+}
 %end
 
 // The lists lay out after their controllers and again whenever their content changes.
@@ -626,6 +706,15 @@ static void updatePlanBadge(UIView *root) {
         row = ensureDrawerRow(self);
     if (row && row.superview != self) [self addSubview:row];
     if (row) placeRow(self, row);
+    // Catch the Media quality page's "Premium" tags even if their labels were filled before they joined the page.
+    if (isInsideMediaQualityPage(self)) hidePremiumTagsIn(self);
+}
+%end
+
+%hook UITableView
+- (void)layoutSubviews {
+    %orig;
+    if (isInsideMediaQualityPage(self)) hidePremiumTagsIn(self);
 }
 %end
 
@@ -635,7 +724,7 @@ static void updatePlanBadge(UIView *root) {
                                                 usingBlock:^(NSNotification *note) {
         if (sg_drawerRoot) updatePlanBadge(sg_drawerRoot);
     }];
-    SGRequireClasses(@[@"_TtC21Settings_PlatformImpl26SettingsListViewController", @"_TtC23SideDrawer_ListPageImpl18ListViewController"]);
+    SGRequireClasses(@[@"_TtC23SideDrawer_ListPageImpl18ListViewController"]);
     SGRegisterPages();
     SGCheckSigningOnce();
 }

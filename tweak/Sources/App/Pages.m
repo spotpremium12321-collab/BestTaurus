@@ -33,7 +33,7 @@ NSNotificationName const SGSidebarBadgeTextDidChangeNotification = @"spotifyglas
 
 static NSString *sidebarBadgeText(void) {
     NSString *text = [NSUserDefaults.standardUserDefaults stringForKey:SGKeySidebarBadgeText];
-    return text.length ? text : @"Taurus";
+    return text.length ? text : @"Individual";
 }
 
 static SGModRow *sidebarBadgeTextRow(void) {
@@ -171,4 +171,103 @@ UIViewController *SGPlayerSettingsPage(void) {
     if (!native) return SGRPlayerSettingsPage(sections);
     if (native) [sections addObjectsFromArray:SGNativePlayerScreenSections()];
     return [[SGModPage alloc] initWithTitle:@"Player" intro:SGRestartNote sections:sections footer:nil];
+}
+
+#pragma mark - Individual benefits, the sidebar badge's tap target
+
+// The Spotify mark, drawn: a green disc with its three arcs.
+static UIImage *SGSpotifyMarkImage(void) {
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(28, 28)];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        UIBezierPath *disc = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(0, 0, 28, 28)];
+        [SGGreen() setFill];
+        [disc fill];
+        [UIColor.blackColor setStroke];
+        CGFloat widths[3] = {12, 16, 20};
+        for (NSInteger i = 0; i < 3; i++) {
+            CGFloat w = widths[i], y = 9 + i * 5;
+            UIBezierPath *arc = [UIBezierPath bezierPath];
+            [arc moveToPoint:CGPointMake((28 - w) / 2, y)];
+            [arc addQuadCurveToPoint:CGPointMake((28 + w) / 2, y) controlPoint:CGPointMake(14, y - 4)];
+            arc.lineWidth = 2.4;
+            arc.lineCapStyle = kCGLineCapRound;
+            [arc stroke];
+        }
+    }];
+}
+
+@interface SGIndividualBenefitsPage : SGModPage
+@end
+
+@implementation SGIndividualBenefitsPage
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    CGFloat width = self.tableView.bounds.size.width;
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 190)];
+    header.backgroundColor = SGPageBackground();
+    header.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+
+    UIImageView *mark = [[UIImageView alloc] initWithImage:SGSpotifyMarkImage()];
+    mark.frame = CGRectMake(20, 26, 24, 24);
+    UILabel *wordmark = [[UILabel alloc] initWithFrame:CGRectMake(52, 26, width - 72, 24)];
+    wordmark.text = @"Premium";
+    wordmark.textColor = UIColor.whiteColor;
+    wordmark.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+
+    UILabel *plan = [[UILabel alloc] initWithFrame:CGRectMake(20, 58, width - 40, 40)];
+    plan.text = @"Individual";
+    plan.textColor = SGGreen();
+    plan.font = [UIFont systemFontOfSize:32 weight:UIFontWeightBold];
+
+    UILabel *snapshot = [[UILabel alloc] initWithFrame:CGRectMake(20, 118, width - 40, 28)];
+    snapshot.text = @"Snapshot of your benefits";
+    snapshot.textColor = UIColor.whiteColor;
+    snapshot.font = [UIFont systemFontOfSize:22 weight:UIFontWeightBold];
+
+    [header addSubview:mark];
+    [header addSubview:wordmark];
+    [header addSubview:plan];
+    [header addSubview:snapshot];
+    self.tableView.tableHeaderView = header;
+
+    UIButton *explore = [UIButton buttonWithType:UIButtonTypeSystem];
+    [explore setTitle:@"Explore your benefits" forState:UIControlStateNormal];
+    [explore setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    explore.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    explore.layer.borderWidth = 1;
+    explore.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.45].CGColor;
+    explore.layer.cornerRadius = 24;
+    explore.frame = CGRectMake(20, 12, width - 40, 48);
+    [explore addTarget:self action:@selector(exploreBenefits) forControlEvents:UIControlEventTouchUpInside];
+    UIView *footer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 72)];
+    footer.backgroundColor = SGPageBackground();
+    [footer addSubview:explore];
+    self.tableView.tableFooterView = footer;
+}
+
+- (void)exploreBenefits {
+    SGOpenURL(@"https://www.spotify.com/premium/");
+}
+
+@end
+
+UIViewController *SGIndividualBenefitsPage(void) {
+    NSArray<NSString *> *benefits = @[
+        @"Ad-free music listening",
+        @"Download to listen offline",
+        @"Play songs in any order",
+        @"High audio quality",
+        @"Listen with friends in real time",
+        @"Organise listening queue",
+    ];
+    NSMutableArray<SGModRow *> *rows = [NSMutableArray arrayWithCapacity:benefits.count];
+    for (NSString *benefit in benefits) {
+        SGModRow *row = [SGModRow new];
+        row.title = benefit;
+        row.color = SGGreen();
+        row.symbol = @"checkmark";
+        [rows addObject:row];
+    }
+    return [[SGIndividualBenefitsPage alloc] initWithTitle:nil intro:nil sections:@[SGSection(nil, rows)] footer:nil];
 }
