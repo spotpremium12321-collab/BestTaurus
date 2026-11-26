@@ -566,12 +566,28 @@ static BOOL isGreenText(UIColor *color) {
     return a > 0.5 && g > 0.6 && g > r + 0.2 && g > b + 0.2;
 }
 
+static BOOL isPremiumTagText(NSString *text) {
+    return [text.lowercaseString isEqualToString:@"premium"];
+}
+
+// Green as the attributed string paints it, not just the label's own color.
+static BOOL attributedIsGreen(NSAttributedString *text) {
+    if (!text.length) return NO;
+    UIColor *color = [text attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL];
+    return isGreenText(color);
+}
+
+static BOOL looksLikePremiumTag(UILabel *label) {
+    if (!isPremiumTagText(label.text)) return NO;
+    if (isInsideMediaQualityPage(label)) return YES;
+    return isGreenText(label.textColor) || attributedIsGreen(label.attributedText);
+}
+
 static void hidePremiumTagsIn(UIView *root) {
     SGForEachView(root, ^(UIView *view) {
         if (![view isKindOfClass:UILabel.class]) return;
         UILabel *label = (UILabel *)view;
-        if ([label.text isEqualToString:@"Premium"] &&
-            (isInsideMediaQualityPage(label) || isGreenText(label.textColor))) hidePremiumTag(label);
+        if (looksLikePremiumTag(label)) hidePremiumTag(label);
     });
 }
 
@@ -599,8 +615,8 @@ static char kBadgeTextGuardKey;
     %orig;
     if (isBadgePlanText(text) && isDrawerBadgeLabel(self)) {
         stylePlanBadgeLabel(self);
-    } else if ([text isEqualToString:@"Premium"]) {
-        if (isInsideMediaQualityPage(self) || isGreenText(self.textColor)) hidePremiumTag(self);
+    } else if (isPremiumTagText(text)) {
+        if (looksLikePremiumTag(self)) hidePremiumTag(self);
         else unhidePremiumTagIfNeeded(self);
     } else {
         unhidePremiumTagIfNeeded(self);
@@ -608,8 +624,12 @@ static char kBadgeTextGuardKey;
 }
 - (void)setAttributedText:(NSAttributedString *)text {
     %orig;
-    if ([text.string isEqualToString:@"Premium"] &&
-        (isInsideMediaQualityPage(self) || isGreenText(self.textColor))) hidePremiumTag(self);
+    if (isPremiumTagText(text.string) && looksLikePremiumTag(self)) hidePremiumTag(self);
+}
+// The tag's green is often applied after its text: catch it when the color lands.
+- (void)setTextColor:(UIColor *)color {
+    %orig;
+    if (looksLikePremiumTag(self)) hidePremiumTag(self);
 }
 // Style the badge the moment it joins the drawer's hierarchy, before its first draw.
 - (void)didMoveToWindow {
