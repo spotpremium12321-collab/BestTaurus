@@ -740,13 +740,30 @@ static char kBadgeTextGuardKey;
 }
 %end
 
+// Settings list rows (Media quality included) wrap their trailing tag in this view; the tag's
+// first subview carries an accessibility label ending in "Premium". Hide it where it is built.
+%hook _TtC15Settings_ECMKit30ListRowInteractionListenerView
+- (void)layoutSubviews {
+    %orig;
+    UIView *first = ((UIView *)self).subviews.firstObject;
+    if (first && [first.accessibilityLabel hasSuffix:@"Premium"]) {
+        first.alpha = 0;
+        first.userInteractionEnabled = NO;
+        for (UIView *sibling in ((UIView *)self).subviews) {
+            if (sibling != first && [sibling isKindOfClass:UIImageView.class]) sibling.alpha = 0;
+        }
+    }
+}
+%end
+
 %ctor {
     %init;
     [NSNotificationCenter.defaultCenter addObserverForName:SGSidebarBadgeTextDidChangeNotification object:nil queue:NSOperationQueue.mainQueue
                                                 usingBlock:^(NSNotification *note) {
         if (sg_drawerRoot) updatePlanBadge(sg_drawerRoot);
     }];
-    SGRequireClasses(@[@"_TtC23SideDrawer_ListPageImpl18ListViewController"]);
+    SGRequireClasses(@[@"_TtC23SideDrawer_ListPageImpl18ListViewController",
+                       @"_TtC15Settings_ECMKit30ListRowInteractionListenerView"]);
     SGRegisterPages();
     SGCheckSigningOnce();
 }
