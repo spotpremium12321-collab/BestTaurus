@@ -591,6 +591,32 @@ static void hidePremiumTagsIn(UIView *root) {
     });
 }
 
+// Structural fallback: on a "Very high" row, hide the trailing Premium-tag cluster (logo + text),
+// whatever class renders it. The checkmark is a lone small image and is left alone.
+static BOOL isVeryHighText(NSString *text) {
+    return [text.lowercaseString containsString:@"very high"];
+}
+
+static void hideVeryHighTag(UIView *cell) {
+    __block UILabel *title = nil;
+    SGForEachView(cell, ^(UIView *view) {
+        if ([view isKindOfClass:UILabel.class] && isVeryHighText(((UILabel *)view).text)) title = (UILabel *)view;
+    });
+    if (!title) return;
+    CGFloat threshold = cell.bounds.size.width * 0.55;
+    for (UIView *sub in cell.subviews) {
+        if (sub == title || CGRectGetMinX(sub.frame) < threshold) continue;
+        __block BOOL tag = NO;
+        SGForEachView(sub, ^(UIView *v) {
+            if ([v isKindOfClass:UILabel.class] && isPremiumTagText(((UILabel *)v).text)) tag = YES;
+        });
+        if ([sub isKindOfClass:UIImageView.class] || tag) {
+            sub.alpha = 0;
+            sub.userInteractionEnabled = NO;
+        }
+    }
+}
+
 static BOOL isBadgePlanText(NSString *text) {
     return [text isEqualToString:@"Spotify Free"] || [text isEqualToString:@"Taurine"]
         || [text isEqualToString:@"Taurus"] || [text isEqualToString:@"Individual"];
@@ -687,6 +713,21 @@ static char kBadgeTextGuardKey;
 - (void)layoutSubviews {
     %orig;
     if (isInsideMediaQualityPage(self)) hidePremiumTagsIn(self);
+}
+%end
+
+// "Very high" rows carry the Premium tag at their trailing edge, on the media quality page.
+%hook UITableViewCell
+- (void)layoutSubviews {
+    %orig;
+    hideVeryHighTag((UIView *)self);
+}
+%end
+
+%hook UICollectionViewCell
+- (void)layoutSubviews {
+    %orig;
+    hideVeryHighTag((UIView *)self);
 }
 %end
 
