@@ -765,6 +765,15 @@ static void hidePremiumTagInRow(UIView *row) {
     }
 }
 
+static BOOL rowHasPremiumTag(UIView *row) {
+    __block BOOL found = NO;
+    SGForEachView(row, ^(UIView *view) {
+        NSString *label = view.accessibilityLabel;
+        if (label && [label.lowercaseString containsString:@"premium"]) found = YES;
+    });
+    return found;
+}
+
 %hook _TtC15Settings_ECMKit30ListRowInteractionListenerView
 - (void)layoutSubviews {
     %orig;
@@ -773,6 +782,11 @@ static void hidePremiumTagInRow(UIView *row) {
 - (void)didMoveToWindow {
     %orig;
     if (((UIView *)self).window) hidePremiumTagInRow((UIView *)self);
+}
+// Tapping a row that carries the Premium tag (the "Very high" quality rows) does nothing.
+- (void)performAction {
+    if (rowHasPremiumTag((UIView *)self)) return;
+    %orig;
 }
 %end
 
