@@ -740,19 +740,39 @@ static char kBadgeTextGuardKey;
 }
 %end
 
-// Settings list rows (Media quality included) wrap their trailing tag in this view; the tag's
-// first subview carries an accessibility label ending in "Premium". Hide it where it is built.
+// Settings list rows (Media quality included) wrap their trailing tag in this view; a tag subview
+// carries an accessibility label containing "Premium". Hide every such subview (and the logo image
+// beside it) wherever the row lays out or joins the window.
+static void hidePremiumTagInRow(UIView *row) {
+    NSMutableArray<UIView *> *tagViews = [NSMutableArray array];
+    SGForEachView(row, ^(UIView *view) {
+        NSString *label = view.accessibilityLabel;
+        if (label && [label.lowercaseString containsString:@"premium"]) [tagViews addObject:view];
+    });
+    if (!tagViews.count) return;
+    // Hide each tag view and the whole cluster it sits in (the logo image beside the text).
+    for (UIView *tag in tagViews) {
+        UIView *cluster = tag.superview;
+        if (cluster && cluster != row && [cluster isKindOfClass:UIStackView.class]) {
+            cluster.alpha = 0;
+            cluster.userInteractionEnabled = NO;
+        }
+        tag.alpha = 0;
+        tag.userInteractionEnabled = NO;
+        for (UIView *sibling in tag.superview.subviews) {
+            if ([sibling isKindOfClass:UIImageView.class]) sibling.alpha = 0;
+        }
+    }
+}
+
 %hook _TtC15Settings_ECMKit30ListRowInteractionListenerView
 - (void)layoutSubviews {
     %orig;
-    UIView *first = ((UIView *)self).subviews.firstObject;
-    if (first && [first.accessibilityLabel hasSuffix:@"Premium"]) {
-        first.alpha = 0;
-        first.userInteractionEnabled = NO;
-        for (UIView *sibling in ((UIView *)self).subviews) {
-            if (sibling != first && [sibling isKindOfClass:UIImageView.class]) sibling.alpha = 0;
-        }
-    }
+    hidePremiumTagInRow((UIView *)self);
+}
+- (void)didMoveToWindow {
+    %orig;
+    if (((UIView *)self).window) hidePremiumTagInRow((UIView *)self);
 }
 %end
 
