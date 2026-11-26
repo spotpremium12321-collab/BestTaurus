@@ -606,11 +606,20 @@ static void hideVeryHighTag(UIView *cell) {
     CGFloat threshold = cell.bounds.size.width * 0.55;
     for (UIView *sub in cell.subviews) {
         if (sub == title || CGRectGetMinX(sub.frame) < threshold) continue;
-        __block BOOL tag = NO;
+        // The Premium tag is a wide cluster (logo + text) or a premium-text label; the selected-row
+        // checkmark is a lone small image and stays.
+        __block BOOL hasPremiumText = NO;
+        __block BOOL hasGreen = NO;
         SGForEachView(sub, ^(UIView *v) {
-            if ([v isKindOfClass:UILabel.class] && isPremiumTagText(((UILabel *)v).text)) tag = YES;
+            if ([v isKindOfClass:UILabel.class]) {
+                UILabel *l = (UILabel *)v;
+                if (isPremiumTagText(l.text)) hasPremiumText = YES;
+                if (isGreenText(l.textColor)) hasGreen = YES;
+            }
+            if ([v isKindOfClass:UIImageView.class] && isGreenText(((UIImageView *)v).tintColor)) hasGreen = YES;
         });
-        if ([sub isKindOfClass:UIImageView.class] || tag) {
+        BOOL isTag = hasPremiumText || (hasGreen && CGRectGetWidth(sub.frame) > 32);
+        if (isTag) {
             sub.alpha = 0;
             sub.userInteractionEnabled = NO;
         }
