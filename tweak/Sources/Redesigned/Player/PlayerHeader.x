@@ -1,6 +1,5 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
-#import "Shared/Player/SpeedPitch.h"
 #import "Player.h"
 
 static char kGlassKey, kCloseKey, kMoreKey, kPillKey, kPillViewKey, kGrabberKey, kTopMoreKey;
@@ -116,7 +115,6 @@ static void glassInside(UIViewController *unit, NSArray<NSString *> *identifiers
         }
         if ([identifiers[i] isEqualToString:@"Context menu"]) {
             if ([button isKindOfClass:UIControl.class]) sg_moreButton = (UIControl *)button;
-            SGPlayerMenuWatchMoreButton(button);
             SGRPlayerMenuWatchMoreButton(button);
         }
         if (glass) SGRGlassInside(button, &kGlassKey, SGRGlassCircleSize);

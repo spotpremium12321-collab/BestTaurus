@@ -1,6 +1,5 @@
 #import <UIKit/UIKit.h>
 
-void SGPlayerMenuWatchMoreButton(UIView *button);
 UIView *SGSpeedPitchPanelMake(void);
 CGFloat SGSpeedPitchPanelHeight(void);
 // What the row says beside its name, the changed speed, pitch and reverb amount, nil while all are normal.
