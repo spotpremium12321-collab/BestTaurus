@@ -1,7 +1,6 @@
 #import <objc/runtime.h>
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
-#import "Shared/Player/SpeedPitch.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LyricsSources/LyricsSources.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
@@ -300,12 +299,10 @@ static void keepRows(NSArray<SGRPlayerMenuSpotifyRow *> *rows, NSString *signatu
 @property (nonatomic, copy) NSDictionary<NSString *, SGRPlayerMenuSpotifyRow *> *rowsByIdentifier;
 @property (nonatomic) NSTimeInterval tappedAt;
 @property (nonatomic, strong) NSTimer *poll;
-@property (nonatomic, strong) id speedObserver;
 @end
 
 @implementation SGRPlayerMenuTakeover
 - (void)dealloc {
-    if (_speedObserver) [NSNotificationCenter.defaultCenter removeObserver:_speedObserver];
     [_poll invalidate];
 }
 
@@ -486,15 +483,6 @@ static SGRPlayerMenuItem *itemFor(SGRPlayerMenuTakeover *t, SGRPlayerMenuSpotify
     return item;
 }
 
-static SGRPlayerMenuItem *speedAndPitchItem(void) {
-    SGRPlayerMenuItem *item = [SGRPlayerMenuItem itemWithTitle:@"Speed, pitch and reverb" image:symbol(@"slider.horizontal.3") action:nil];
-    item.key = @"spotifyglass.speedPitch";
-    item.subtitle = SGSpeedPitchSummary();
-    item.makeExpansion = ^UIView *{ return SGSpeedPitchPanelMake(); };
-    item.expansionHeight = SGSpeedPitchPanelHeight();
-    return item;
-}
-
 static SGRPlayerMenuItem *lockScreenStyleItem(SGRPlayerMenuTakeover *takeover) {
     __weak SGRPlayerMenuTakeover *weak = takeover;
     SGRPlayerMenuItem *item = [SGRPlayerMenuItem itemWithTitle:@"Lock Screen Style" image:symbol(@"star") action:nil];
@@ -634,7 +622,6 @@ static NSArray<SGRPlayerMenuSection *> *sectionsFor(SGRPlayerMenuTakeover *t, NS
         [main insertObject:tiles.lastObject atIndex:0];
         [tiles removeLastObject];
     }
-    [main addObject:speedAndPitchItem()];
     [main addObject:lockScreenStyleItem(t)];
     [main addObject:backgroundStyleItem(t)];
     [main addObject:lyricsBlurItem(t)];
@@ -805,12 +792,6 @@ static SGRPlayerMenuTakeover *takeoverFor(UIViewController *menu) {
     objc_setAssociatedObject(menu, &kTakeoverKey, t, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
     __weak SGRPlayerMenuTakeover *weak = t;
-    t.speedObserver = [NSNotificationCenter.defaultCenter addObserverForName:SGSpeedPitchChangedNotification object:nil
-                                                                      queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-        [weak.card setSubtitle:note.userInfo[@"summary"] forKey:@"spotifyglass.speedPitch"];
-        // Pitch following speed folds its slider away, and the panel with it.
-        [weak.card setExpansionHeight:SGSpeedPitchPanelHeight() forKey:@"spotifyglass.speedPitch"];
-    }];
     t.poll = [NSTimer timerWithTimeInterval:kRowsPoll repeats:YES block:^(NSTimer *timer) {
         SGRPlayerMenuTakeover *strong = weak;
         if (!strong || strong.complete || strong.closing || strong.revealed) {
