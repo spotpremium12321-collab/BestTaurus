@@ -7,6 +7,11 @@ on:
         description: "Direct link to a decrypted Spotify IPA"
         required: true
         type: string
+      inspect_release:
+        description: "Inspect the Spotify 9.2.8 release asset only"
+        required: false
+        default: false
+        type: boolean
       upload_method:
         description: "Where to put the result"
         default: artifacts
@@ -17,7 +22,23 @@ env:
   THEOS: ${{ github.workspace }}/theos
 
 jobs:
+  inspect:
+    if: inputs.inspect_release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - name: Download release asset and inspect
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/spotify-ipa"
+          gh release download spotify-9.2.8-test --pattern '*.ipa' --dir "$RUNNER_TEMP/spotify-ipa"
+          python3 scripts/inspect-spotify-ipa.py "$RUNNER_TEMP/spotify-ipa/"*.ipa
+
   build:
+    if: ${{ !inputs.inspect_release }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
