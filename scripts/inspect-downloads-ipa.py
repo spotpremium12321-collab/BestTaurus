@@ -59,3 +59,24 @@ for profile in PROFILES:
     report(profile.version + ' setter window (masked branch)', profile.setter_bytes,
            b'\xff\xff\xff\xff\x00\x00\x00\xfc' + b'\xff' * 8)
 print('These are candidate matches only; no binary modifications have been made.')
+
+# Disassembly is read-only. These 9.2.8 candidate addresses were obtained by
+# the signature search above and must not be treated as a validated profile.
+try:
+    import capstone
+except ImportError:
+    print('Capstone unavailable; skipped candidate disassembly')
+else:
+    dis = capstone.Cs(capstone.CS_ARCH_ARM64, capstone.CS_MODE_ARM)
+    for label, address, length in [
+        ('candidate restriction setter', 0x10999f300, 160),
+        ('candidate key provider', 0x1080e0de8, 160),
+        ('candidate key request', 0x1077dcad4, 128),
+    ]:
+        if not vm <= address < vm + filesize:
+            print(label, 'outside executable __TEXT')
+            continue
+        start = fileoff + address - vm
+        print('\n', label, hex(address), 'first bytes', binary[start:start+16].hex())
+        for instruction in dis.disasm(binary[start:start+length], address):
+            print(f'{instruction.address:#x}: {instruction.mnemonic} {instruction.op_str}')

@@ -36,6 +36,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/spotify-ipa"
           gh release download spotify-9.2.8-test --pattern '*.ipa' --dir "$RUNNER_TEMP/spotify-ipa"
+          python3 -m pip install --user capstone==5.0.6
           python3 scripts/inspect-spotify-ipa.py "$RUNNER_TEMP/spotify-ipa/"*.ipa > "$RUNNER_TEMP/ipa-report.txt"
           python3 scripts/inspect-downloads-ipa.py "$RUNNER_TEMP/spotify-ipa/"*.ipa >> "$RUNNER_TEMP/ipa-report.txt"
           cat "$RUNNER_TEMP/ipa-report.txt"
