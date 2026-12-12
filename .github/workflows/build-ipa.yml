@@ -4,8 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       ipa_url:
-        description: "Direct link to a decrypted Spotify IPA"
-        required: true
+        description: "Direct IPA download URL (optional if using a GitHub release)"
+        required: false
+        type: string
+      release_tag:
+        description: "Release containing one decrypted IPA (used when URL is blank)"
+        required: false
+        default: spotify-9.2.8-test
         type: string
       inspect_release:
         description: "Inspect the Spotify 9.2.8 release asset only"
@@ -72,10 +77,27 @@ jobs:
           python3 -m pip install --break-system-packages git+https://github.com/asdfzxcvbn/pyzule-rw.git
 
       - name: Download IPA
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IPA_URL: ${{ inputs.ipa_url }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        shell: bash
         run: |
           mkdir -p ipa
-          curl -fsSL "${{ inputs.ipa_url }}" -o ipa/spotify.ipa
-          case "$(file --mime-type -b ipa/spotify.ipa)" in application/zip|application/x-ios-app) ;; *) echo "::error::Not an IPA"; exit 1 ;; esac
+          if [ -n "$IPA_URL" ]; then
+            echo "Downloading IPA from the provided URL"
+            curl -fsSL -o ipa/spotify.ipa -- "$IPA_URL"
+          elif [ -n "$RELEASE_TAG" ]; then
+            echo "Downloading the IPA from the selected GitHub release"
+            gh release download "$RELEASE_TAG" --pattern '*.ipa' --output ipa/spotify.ipa
+          else
+            echo "::error::Enter either a direct IPA URL or a GitHub release tag."
+            exit 1
+          fi
+          case "$(file --mime-type -b ipa/spotify.ipa)" in
+            application/zip|application/x-ios-app) ;;
+            *) echo "::error::The download is not an IPA. Use a direct file link or a release containing an IPA."; exit 1 ;;
+          esac
 
       - name: Build IPA
         shell: bash
