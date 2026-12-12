@@ -27,6 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      checks: write
     steps:
       - uses: actions/checkout@v5
       - name: Download release asset and inspect
@@ -35,7 +36,12 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/spotify-ipa"
           gh release download spotify-9.2.8-test --pattern '*.ipa' --dir "$RUNNER_TEMP/spotify-ipa"
-          python3 scripts/inspect-spotify-ipa.py "$RUNNER_TEMP/spotify-ipa/"*.ipa
+          python3 scripts/inspect-spotify-ipa.py "$RUNNER_TEMP/spotify-ipa/"*.ipa > "$RUNNER_TEMP/ipa-report.txt"
+          cat "$RUNNER_TEMP/ipa-report.txt"
+          gh api "repos/$GITHUB_REPOSITORY/check-runs" -X POST \
+            -f name='IPA compatibility inspection' -f head_sha="$GITHUB_SHA" \
+            -f status=completed -f conclusion=success \
+            -f 'output[title]=Spotify IPA inspection' -F "output[summary]=@$RUNNER_TEMP/ipa-report.txt" > /dev/null
 
   build:
     if: ${{ !inputs.inspect_release }}
