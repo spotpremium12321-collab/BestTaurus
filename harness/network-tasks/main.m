@@ -9,7 +9,11 @@ void SGAdBlockSawOne(NSString *label) {}
 void SGAdBlockCountOne(NSString *label) {}
 NSData *SGPatchBootstrap(NSData *body) { return [@"bootstrap" dataUsingEncoding:NSUTF8StringEncoding]; }
 NSData *SGPatchCustomize(NSData *body) { return [@"premium" dataUsingEncoding:NSUTF8StringEncoding]; }
+NSData *SGPatchPremiumBadge(NSData *body) { return body; }
+NSData *SGPatchPremiumPlanRow(NSData *body) { return body; }
+NSData *SGPatchPlanOverview(NSData *body) { return body; }
 NSData *SGStripFeed(NSData *body) { return [@"feed" dataUsingEncoding:NSUTF8StringEncoding]; }
+NSData *SGStripNowPlayingFeed(NSData *body) { return [@"now-playing-feed" dataUsingEncoding:NSUTF8StringEncoding]; }
 
 @interface SGRequestTask : NSURLSessionTask
 @property(nonatomic) NSURLRequest *current;
@@ -79,7 +83,19 @@ int main(void) {
         SGRequestTask *refetch = requestTask(@"https://spclient.wg.spotify.com/v1/customize");
         [refetch resume];
         require(refetch.cancels == 1 && refetch.resumes == 0, @"Premium refetch protection still cancels after login");
+        // The client messaging service renamed FetchMessageList in newer versions.
+        // Keep unrelated endpoints and the initial login grace period unchanged.
+        for (NSString *method in @[@"FetchMessageList", @"FetchMessage", @"FetchMessageForPreview"]) {
+            NSURL *url = [NSURL URLWithString:[@"https://spclient.wg.spotify.com/pendragon/" stringByAppendingString:method]];
+            require(classify(url) == SGNetBlock, @"Pendragon message fetch is blocked after login");
+        }
+        require(classify([NSURL URLWithString:@"https://spclient.wg.spotify.com/other/FetchMessage"]) == SGNetPass,
+                @"Other messaging endpoints are not blocked");
+        require(classify([NSURL URLWithString:@"https://spclient.wg.spotify.com/pendragon/SendFeedback"]) == SGNetPass,
+                @"Other Pendragon actions are not blocked");
         started = NSDate.date;
+        require(classify([NSURL URLWithString:@"https://spclient.wg.spotify.com/pendragon/FetchMessage"]) == SGNetPass,
+                @"Client messaging retains the login grace period");
         SGRequestTask *login = requestTask(@"https://spclient.wg.spotify.com/v1/customize");
         [login resume];
         require(login.resumes == 1 && login.cancels == 0, @"Initial login stays allowed");

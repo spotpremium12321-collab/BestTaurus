@@ -42,7 +42,7 @@ class VerificationTests(unittest.TestCase):
             verifier.load_paths(bad)
 
     def test_companion_must_be_loaded_and_have_the_bridge(self):
-        with tempfile.TemporaryDirectory() as directory, patch.object(verifier, "verify_native", return_value="verified-by-separate-native-check"):
+        with tempfile.TemporaryDirectory() as directory, patch.object(verifier, "verify_native", return_value="fbce22c17e1b3e0d9be866ff9291943e"):
             self.assertEqual(verifier.verify(self.fixture(directory))["verification"], "passed")
             for options, error in (({"load": False}, "load the Downloads companion"),
                                    ({"companion": False}, "companion is missing"),

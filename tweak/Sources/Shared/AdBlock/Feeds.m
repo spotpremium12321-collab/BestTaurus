@@ -5,7 +5,7 @@
 static const char *const hardMarkers[] = {
     "spotify:ad:", "ad-formats", "advertisement", "brand-ad", "sponsored", "marquee", "promoted", "home-ads",
     "adsproduct", "leavebehind", "leave-behind", "premium-upsell", "premium_upsell", "premiumupsell",
-    "referralsupsellcard",
+    "referralsupsellcard", "aet.spotify.com", "open.spotify.com/ad/",
 };
 static const char *const intentMarkers[] = {
     "upsell", "upgrade", "subscribe", "premium", "promo", "promotion", "marketing", "offer",
@@ -41,6 +41,46 @@ static BOOL adSection(NSData *section) {
     if (containsAny(section, hardMarkers, COUNT(hardMarkers))) return YES;
     if (containsAny(section, keepMarkers, COUNT(keepMarkers))) return NO;
     return containsAny(section, intentMarkers, COUNT(intentMarkers)) && containsAny(section, surfaceMarkers, COUNT(surfaceMarkers));
+}
+
+// Scrollsita (the Now Playing feed) does not use the browsita container layout.
+// Only remove a marked member of a repeated field; descend through singleton
+// wrappers but never remove one wholesale, as it could also contain lyrics.
+static NSData *stripRepeatedAds(NSData *body, NSUInteger depth, NSUInteger *removed) {
+    if (depth >= 24 || !containsAny(body, hardMarkers, COUNT(hardMarkers))) return nil;
+    NSArray<SGPBField *> *fields = SGPBParse(body);
+    if (!fields.count) return nil;
+    NSMutableDictionary<NSNumber *, NSNumber *> *counts = [NSMutableDictionary dictionary];
+    for (SGPBField *field in fields) {
+        NSNumber *key = @(field.number);
+        counts[key] = @([counts[key] unsignedIntegerValue] + 1);
+    }
+    NSMutableArray<SGPBField *> *kept = [NSMutableArray arrayWithCapacity:fields.count];
+    BOOL changed = NO;
+    for (SGPBField *field in fields) {
+        if (field.wire == 2 && containsAny(field.payload, hardMarkers, COUNT(hardMarkers))) {
+            if ([counts[@(field.number)] unsignedIntegerValue] > 1) {
+                (*removed)++;
+                changed = YES;
+                continue;
+            }
+            NSData *inner = stripRepeatedAds(field.payload, depth + 1, removed);
+            if (inner) {
+                field.payload = inner;
+                changed = YES;
+            }
+        }
+        [kept addObject:field];
+    }
+    return changed ? SGPBSerialize(kept) : nil;
+}
+
+NSData *SGStripNowPlayingFeed(NSData *body) {
+    NSUInteger removed = 0;
+    NSData *result = stripRepeatedAds(body, 0, &removed);
+    for (NSUInteger i = 0; i < removed; i++) SGAdBlockCountOne(@"Feed sections");
+    if (removed) SGLog(@"dropped %lu Now Playing ad entries", (unsigned long)removed);
+    return result;
 }
 
 NSData *SGStripFeed(NSData *body) {

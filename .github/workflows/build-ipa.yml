@@ -7,6 +7,11 @@ on:
         description: "Direct link to a decrypted Spotify IPA"
         required: true
         type: string
+      inspect_release:
+        description: "Inspect the Spotify 9.2.8 release asset only"
+        required: false
+        default: false
+        type: boolean
       upload_method:
         description: "Where to put the result"
         default: artifacts
@@ -17,7 +22,34 @@ env:
   THEOS: ${{ github.workspace }}/theos
 
 jobs:
+  inspect:
+    if: inputs.inspect_release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Download release asset and inspect
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/spotify-ipa"
+          gh release download spotify-9.2.8-test --pattern '*.ipa' --dir "$RUNNER_TEMP/spotify-ipa"
+          python3 -m pip install --user capstone==5.0.6
+          python3 scripts/inspect-spotify-ipa.py "$RUNNER_TEMP/spotify-ipa/"*.ipa > "$RUNNER_TEMP/ipa-report.txt"
+          python3 scripts/inspect-downloads-ipa.py "$RUNNER_TEMP/spotify-ipa/"*.ipa >> "$RUNNER_TEMP/ipa-report.txt"
+          cat "$RUNNER_TEMP/ipa-report.txt"
+          gh api "repos/$GITHUB_REPOSITORY/check-runs" -X POST \
+            -f name='IPA compatibility inspection' -f head_sha="$GITHUB_SHA" \
+            -f status=completed -f conclusion=success \
+            -f 'output[title]=Spotify IPA inspection' -F "output[summary]=@$RUNNER_TEMP/ipa-report.txt" > /dev/null
+
   build:
+    if: ${{ !inputs.inspect_release }}
+    permissions:
+      contents: read
+      checks: write
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
@@ -45,7 +77,24 @@ jobs:
           curl -fsSL "${{ inputs.ipa_url }}" -o ipa/spotify.ipa
           case "$(file --mime-type -b ipa/spotify.ipa)" in application/zip|application/x-ios-app) ;; *) echo "::error::Not an IPA"; exit 1 ;; esac
 
-      - run: make release
+      - name: Build IPA
+        shell: bash
+        run: |
+          set -o pipefail
+          make release 2>&1 | tee "$RUNNER_TEMP/taurus-build.log"
+
+      - name: Report build log
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_STATUS: ${{ job.status }}
+        shell: bash
+        run: |
+          python3 -c 'import os,pathlib; p=pathlib.Path(os.environ["RUNNER_TEMP"]); log=p/"taurus-build.log"; text=log.read_text(errors="replace") if log.exists() else "Build did not reach make release; inspect job steps for details."; (p/"taurus-report.txt").write_text("```\n"+text[-50000:]+"\n```")'
+          gh api "repos/$GITHUB_REPOSITORY/check-runs" -X POST \
+            -f name='Spotify IPA build report' -f head_sha="$GITHUB_SHA" \
+            -f status=completed -f conclusion="$BUILD_STATUS" \
+            -f 'output[title]=Taurus build report' -F "output[summary]=@$RUNNER_TEMP/taurus-report.txt" > /dev/null
 
       - uses: actions/upload-artifact@v5
         if: inputs.upload_method != 'filebin'

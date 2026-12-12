@@ -91,7 +91,9 @@ static BOOL isAd(NSURL *url, NSString *path) {
 // answering them broke first launch.
 static BOOL isRefetch(NSString *path) {
     return has(path, @"signup/public") || has(path, @"select-ondemand-set") || has(path, @"trials-facade/start-trial")
-        || has(path, @"premium-marketing/upselloffer") || (has(path, @"pendragon") && has(path, @"fetchmessagelist"))
+        // Client messaging uses FetchMessage and FetchMessageForPreview as well as the older
+        // FetchMessageList; these routes can deliver Premium win-back banners.
+        || has(path, @"premium-marketing/upselloffer") || (has(path, @"pendragon") && has(path, @"fetchmessage"))
         || has(path, @"pushka-tokens") || has(path, @"apresolve") || has(path, @"pses/screenconfig");
 }
 
@@ -130,6 +132,7 @@ static NSData *patched(NSURL *url, NSData *body) {
     if (isPlanBadge(path)) return SGPatchPremiumBadge(body);
     if (isPlanRow(path)) return SGPatchPremiumPlanRow(body);
     if (isPlanOverview(path)) return SGPatchPlanOverview(body);
+    if (has(path, @"/scrollsita/")) return SGStripNowPlayingFeed(body);
     if (isFeed(path)) return SGStripFeed(body);
     SGAdBlockSawOne(@"Config rewrites");
     NSData *result = isBootstrap(path) ? SGPatchBootstrap(body) : SGPatchCustomize(body);
