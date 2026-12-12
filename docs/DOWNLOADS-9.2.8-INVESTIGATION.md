@@ -28,3 +28,9 @@ and test manager setup, queueing, offline playback and account authorization on
 a device. The presence of a string or matching instructions alone is not proof
 that the feature works. Do not infer server-side license availability from the
 local patches.
+
+`NativeQuotaLayout.h` isolates the shared restriction-field decoder and records
+the candidate base separately from the legacy base. The runtime still selects
+only the legacy base: recording and testing a candidate is not activation.
+`harness/downloads/quota_layout_test.c` tests both synthetic layouts, short input
+and invalid values; it does not validate actual manager objects on a device.

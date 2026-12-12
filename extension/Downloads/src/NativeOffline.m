@@ -1,6 +1,7 @@
 #import "Localization.h"
 #import "NativeOffline.h"
 #import "NativeRestrictionsPatch.h"
+#import "NativeQuotaLayout.h"
 #import "NativeKeyModePatch.h"
 #import "OfflineLimits.h"
 #import "TrackJournal.h"
@@ -225,16 +226,15 @@ static BOOL nativeState(id wrapper,void **manager,uintptr_t *image,NSMutableDict
     // Widened to also cover +0x2b0/+0x2b4: the live reservation counters the slot-reserving
     // function (analysis/queue_track_limit.txt @0x10533b28c) compares against these same
     // limits before it returns TOO_MANY_TRACKS(19). Cross-checked against analysis/queue_restriction_refs.txt.
-    uint8_t data[0x30];
-    if(!readMemory(pointer+0x2b0,data,sizeof(data)))return NO;
-    int32_t currentTracks,currentEpisodes,tracks,episodes;int64_t duration,episodeDuration,abpDuration;
-    memcpy(&currentTracks,data,4);memcpy(&currentEpisodes,data+4,4);memcpy(&tracks,data+8,4);
-    memcpy(&duration,data+0x10,8);memcpy(&episodes,data+0x18,4);
-    memcpy(&episodeDuration,data+0x20,8);memcpy(&abpDuration,data+0x28,8);
-    if(currentTracks<0||currentEpisodes<0||tracks<0||episodes<0||duration<0||duration>INT32_MAX||episodeDuration<0||episodeDuration>INT32_MAX||abpDuration<0||abpDuration>INT32_MAX)return NO;
+    uint8_t data[8 + SAPQuotaFieldBytes];
+    if(!readMemory(pointer+SAPQuotaLegacyBase-8,data,sizeof(data)))return NO;
+    int32_t currentTracks,currentEpisodes;
+    memcpy(&currentTracks,data,4);memcpy(&currentEpisodes,data+4,4);
+    SAPQuotaFields quota;
+    if(currentTracks<0||currentEpisodes<0||!SAPDecodeQuotaFields(data+8,sizeof(data)-8,&quota))return NO;
     out[@"current_tracks"]=@(currentTracks);out[@"current_episodes"]=@(currentEpisodes);
-    out[@"music_limit"]=@(tracks);out[@"music_duration_seconds"]=@(duration);
-    out[@"episode_limit"]=@(episodes);out[@"episode_duration_seconds"]=@(episodeDuration);out[@"abp_duration_seconds"]=@(abpDuration);
+    out[@"music_limit"]=@(quota.musicLimit);out[@"music_duration_seconds"]=@(quota.musicDuration);
+    out[@"episode_limit"]=@(quota.episodeLimit);out[@"episode_duration_seconds"]=@(quota.episodeDuration);out[@"abp_duration_seconds"]=@(quota.audiobookDuration);
     out[@"supported_build"]=@YES;*manager=(void *)pointer;
     // Флаги самой очереди офлайна. Смещения сняты отладчиком на этой же сборке
     // (build/device-v14/queue_breakpoint.py): manager+0x220, вот что отвечает на
