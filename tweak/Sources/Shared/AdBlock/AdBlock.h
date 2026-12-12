@@ -48,6 +48,8 @@ NSData *SGPatchPlanOverview(NSData *body);
 // Feeds.m: a browsita, casita or scrollsita feed with its ad sections taken out; nil when there
 // were none, or the bytes were not the shape expected.
 NSData *SGStripFeed(NSData *body);
+// Scrollsita's different wire layout: only remove clearly marked repeated ad entries.
+NSData *SGStripNowPlayingFeed(NSData *body);
 
 // The Premium, ads & privacy page: these switches, the ad flags they lock, telemetry, the counters.
 UIViewController *SGAdsSettingsPage(void);
