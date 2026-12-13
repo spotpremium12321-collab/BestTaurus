@@ -24,5 +24,10 @@ int main(void) {
         assert(!SAPDecodeQuotaFields(object + base, SAPQuotaFieldBytes, &fields));
     }
     assert(!SAPDecodeQuotaFields(NULL, 0, NULL));
+#if SAP_SPOTIFY_928
+    assert(SAPQuotaBase == 0x350);
+#else
+    assert(SAPQuotaBase == 0x2b8);
+#endif
     puts("PASS: legacy and candidate 9.2.8 quota field decoding");
 }

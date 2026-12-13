@@ -5,8 +5,16 @@
 
 #pragma mark - account attributes
 
-// A string goes in as one, a number as a bool.
-static NSDictionary<NSString *, id> *forcedAttributes(void) {
+static BOOL downloadsCompanionPresent(void) {
+    Class found = NSClassFromString(@"SAPTaurusBridge");
+    SEL versionSelector = @selector(interfaceVersion);
+    if (!found || ![found respondsToSelector:versionSelector]) return NO;
+    NSInteger (*version)(id, SEL) = (NSInteger (*)(id, SEL))[found methodForSelector:versionSelector];
+    return version(found, versionSelector) >= 1;
+}
+
+// A string goes in as string_value (4), a CFBoolean as bool_value (2), and an integer NSNumber as long_value (3).
+static NSDictionary<NSString *, id> *forcedAttributes(BOOL includeOffline) {
     NSISO8601DateFormatter *iso = [NSISO8601DateFormatter new];
     iso.timeZone = [NSTimeZone timeZoneWithAbbreviation:@"UTC"];
     NSString *yearOn = [iso stringFromDate:[NSCalendar.currentCalendar dateByAddingUnit:NSCalendarUnitYear value:1 toDate:NSDate.date options:0]];
@@ -45,6 +53,12 @@ static NSDictionary<NSString *, id> *forcedAttributes(void) {
         @"libspotify": @YES,
         @"mobile": @YES,
     } mutableCopy];
+    if (includeOffline) {
+        attributes[@"offline"] = @YES;
+        attributes[@"can-use-offline"] = @YES;
+        attributes[@"max-offline-tracks"] = @(10000);
+        attributes[@"max-offline-downloads-per-device"] = @(10000);
+    }
     if (SGJamUsesAccountIdentity()) [attributes removeObjectsForKeys:@[
         @"catalogue", @"financial-product", @"name", @"type", @"product-expiry", @"subscription-enddate", @"is-eligible-premium-unboxing",
     ]];
@@ -67,14 +81,21 @@ static BOOL stripped(NSString *key) {
 }
 
 static SGPBField *attributeEntry(NSString *key, id value) {
-    SGPBField *attribute = [value isKindOfClass:NSString.class] ? SGPBString(4, value) : SGPBVarint(2, [value boolValue]);
+    SGPBField *attribute;
+    if ([value isKindOfClass:NSString.class]) {
+        attribute = SGPBString(4, value);
+    } else if (CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) {
+        attribute = SGPBVarint(2, [value boolValue] ? 1 : 0);
+    } else {
+        attribute = SGPBVarint(3, (uint64_t)[value longLongValue]);
+    }
     return SGPBBytes(1, SGPBSerialize(@[SGPBString(1, key), SGPBBytes(2, SGPBSerialize(@[attribute]))]));
 }
 
-static NSData *patchAttributes(NSData *response) {
+static NSData *patchAttributes(NSData *response, BOOL includeOffline) {
     NSMutableArray<SGPBField *> *fields = SGPBParse(response);
     if (!fields) return nil;
-    NSDictionary<NSString *, id> *forced = forcedAttributes();
+    NSDictionary<NSString *, id> *forced = forcedAttributes(includeOffline);
     NSMutableArray<SGPBField *> *out = [NSMutableArray array];
     NSMutableSet<NSString *> *seen = [NSMutableSet set];
     for (SGPBField *field in fields) {
@@ -452,7 +473,7 @@ static NSData *patchUcs(NSData *ucs) {
     }
     SGPBField *attributes = SGPBFirst(fields, 3);
     if (!attributes) [fields addObject:(attributes = SGPBBytes(3, nil))];
-    if (attributes.wire == 2) attributes.payload = patchAttributes(attributes.payload) ?: attributes.payload;
+    if (attributes.wire == 2) attributes.payload = patchAttributes(attributes.payload, NO) ?: attributes.payload;
     return SGPBSerialize(fields);
 }
 
@@ -483,7 +504,7 @@ static BOOL hasAccountAttributes(NSData *body) {
 
 NSData *SGPatchAccountAttributes(NSData *body) {
     if (!hasAccountAttributes(body)) return nil;
-    return patchAttributes(body);
+    return patchAttributes(body, downloadsCompanionPresent());
 }
 
 // 9.2's remote configuration is a ResolveResponse wrapping the configuration

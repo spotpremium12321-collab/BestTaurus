@@ -15,9 +15,12 @@ int main(void) { @autoreleasepool {
     NSCAssert(!SGDownloadsAvailable(),@"missing companion reported unavailable");
     NSCAssert([SGDownloadsSummary()containsString:@"isn't loaded"],@"supported version is not blamed for missing engine");
     NSCAssert([SGDownloadsUnavailableReason()containsString:@"missing or could not load"],@"missing engine explained");
+    version=@"9.2.8";
+    NSCAssert([SGDownloadsSummary()containsString:@"isn't loaded"],@"9.2.8 is a verified Downloads version");
+    NSCAssert([SGDownloadsUnavailableReason()containsString:@"missing or could not load"],@"9.2.8 missing engine explained");
     version=@"9.1.91";
     NSCAssert([SGDownloadsSummary()containsString:@"9.1.91"],@"unsupported version identified accurately");
-    NSCAssert([SGDownloadsUnavailableReason()containsString:@"exact Spotify 9.1.90 build"],@"exact verified build required");
+    NSCAssert([SGDownloadsUnavailableReason()containsString:@"exact Spotify 9.1.90, 9.1.94, and 9.2.8 builds"],@"exact verified build required");
     Class companion=objc_allocateClassPair(NSObject.class,"SAPTaurusBridge",0);
     __block NSInteger interfaceVersion=0;
     class_addMethod(object_getClass(companion),@selector(interfaceVersion),imp_implementationWithBlock(^NSInteger(id self){return interfaceVersion;}),"q@:");
