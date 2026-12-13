@@ -150,64 +150,50 @@ else:
             va = vm + aligned - fileoff
             print(f'Zero __TEXT cave gap: file {hex(aligned)}..{hex(ge)} (len {hex(ge-aligned)}), VA {hex(va)}, dist_setter={hex(abs(0x10999f300-va))}, dist_req={hex(abs(0x1077dcae0-va))}')
 
-    # 1. Find ADRP+ADD refs to ' Offline Report ' (0x10bcb6534) or 'track_limit: %lld' (0x10bcb65c3) or 'num_tracks: %lld' (0x10bcb6675)
+    # 1. Cstrings logged by vtable slots (+0x238, +0x250, +0x268, +0x270)
+    print('\nSlot log cstrings:')
+    for sva in [0x10bcb5505, 0x10bcb5fe0, 0x10bcb60a1, 0x10bcb6779]:
+        soff = va_to_off(sva)
+        if soff:
+            end_s = binary.index(b'\0', soff)
+            print(f'  {hex(sva)}: {binary[soff:end_s].decode("utf-8", "replace")!r}')
+
+    # 2. OfflineReport setup before 0x106feadcc (0x106feab40..0x106feadd0)
+    print('\nOfflineReport setup 0x106feab40..0x106feadd0:')
+    ioff = va_to_off(0x106feab40)
+    for ins in dis.disasm(binary[ioff:ioff+0x290], 0x106feab40):
+        print(f'  {ins.address:#x}: {ins.mnemonic} {ins.op_str}')
+
+    # 3. Fixed mask for ldr w?, [x?, #0x350] (0xfffffc00 == 0xb9435000) and ldr w?, [x?, #0x360] (0xb9436000)
     text_vm, text_fo, text_sz = text_sections[0][1], text_sections[0][3], text_sections[0][2]
-    print('\nADRP+ADD refs to Offline Report / track_limit strings:')
-    targets = {0x10bcb6534: 'OfflineReport', 0x10bcb65c3: 'track_limit', 0x10bcb6611: 'offline_keys'}
-    for off in range(text_fo, text_fo + text_sz - 8, 4):
-        w = struct.unpack_from('<I', binary, off)[0]
-        if (w & 0x9f000000) == 0x90000000:
-            pc = vm + off - fileoff
-            immhi = (w >> 5) & 0x7ffff
-            immlo = (w >> 29) & 3
-            imm = (immhi << 2) | immlo
-            if imm & (1 << 20):
-                imm -= (1 << 21)
-            page = (pc & ~0xfff) + (imm << 12)
-            if page == 0x10bcb6000:
-                reg = w & 0x1f
-                w2 = struct.unpack_from('<I', binary, off + 4)[0]
-                if (w2 & 0xffc003ff) == (0x91000000 | (reg << 5) | reg):
-                    va_hit = page + ((w2 >> 10) & 0xfff)
-                    if va_hit in targets:
-                        print(f'  {targets[va_hit]} referenced at {hex(pc)}')
-                        ioff = off - 0x80
-                        for ins in dis.disasm(binary[ioff:ioff+0x300], pc - 0x80):
-                            print(f'    {ins.address:#x}: {ins.mnemonic} {ins.op_str}')
-
-    # 2. Disassemble key OfflineManager vtable slots (+0x10, +0xb0, +0x238..+0x290)
-    for label, addr, cnt in [
-        ('slot_0x010', 0x101d3c90c, 20),
-        ('slot_0x0b0', 0x1063554c8, 30),
-        ('slot_0x238', 0x1033c0800, 20),
-        ('slot_0x240', 0x1029e9d64, 30),
-        ('slot_0x248', 0x106611284, 15),
-        ('slot_0x250', 0x100a81864, 35),
-        ('slot_0x258', 0x102255740, 25),
-        ('slot_0x260', 0x1089053ac, 15),
-        ('slot_0x268', 0x10779baf8, 15),
-        ('slot_0x270', 0x10322e2ec, 25),
-        ('slot_0x278', 0x107686b2c, 15),
-        ('slot_0x288', 0x102809460, 25),
-        ('slot_0x290', 0x100842fe0, 25),
-    ]:
-        print(f'\n{label} @ {hex(addr)}:')
-        ioff = va_to_off(addr)
-        for idx, ins in enumerate(dis.disasm(binary[ioff:ioff+cnt*4], addr)):
-            if idx >= cnt:
-                break
-            print(f'  {ins.address:#x}: {ins.mnemonic} {ins.op_str}')
-
-    # 3. Check TOO_MANY_TRACKS / max_tracks compare in OfflineManager (search for ldr w?, [x?, #0x350] across __text)
     print('\nAll ldr w?, [x?, #0x350] in __text:')
     hits_350 = []
     for off in range(text_fo, text_fo + text_sz - 4, 4):
         w = struct.unpack_from('<I', binary, off)[0]
-        if (w & 0xffc00000) == 0xb9435000:
+        if (w & 0xfffffc00) == 0xb9435000:
             hits_350.append(vm + off - fileoff)
     print('  count:', len(hits_350), [hex(h) for h in hits_350[:20]])
-    for h in hits_350[:5]:
+    for h in hits_350[:6]:
         print(f'  Around {hex(h)}:')
         ioff = va_to_off(h) - 0x40
         for ins in dis.disasm(binary[ioff:ioff+0xb0], h - 0x40):
+            print(f'    {ins.address:#x}: {ins.mnemonic} {ins.op_str}')
+
+    # 4. Also find callers (BL) of 0x1077dc950 (key request wrapper) and check 0x105e2e030..0x105e2e300
+    print('\nBL callers of 0x1077dc950:')
+    callers = []
+    for off in range(text_fo, text_fo + text_sz - 4, 4):
+        w = struct.unpack_from('<I', binary, off)[0]
+        if (w & 0xfc000000) == 0x94000000:
+            imm = w & 0x03ffffff
+            if imm & 0x02000000:
+                imm -= 0x04000000
+            pc = vm + off - fileoff
+            if pc + imm * 4 == 0x1077dc950:
+                callers.append(pc)
+    print(' ', [hex(c) for c in callers[:10]])
+    for c in callers[:2]:
+        print(f'  Around caller {hex(c)}:')
+        ioff = va_to_off(c) - 0x60
+        for ins in dis.disasm(binary[ioff:ioff+0xa0], c - 0x60):
             print(f'    {ins.address:#x}: {ins.mnemonic} {ins.op_str}')
