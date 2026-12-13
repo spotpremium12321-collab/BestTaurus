@@ -150,150 +150,114 @@ else:
             va = vm + aligned - fileoff
             print(f'Zero __TEXT cave gap: file {hex(aligned)}..{hex(ge)} (len {hex(ge-aligned)}), VA {hex(va)}, dist_setter={hex(abs(0x10999f300-va))}, dist_req={hex(abs(0x1077dcae0-va))}')
 
-    # 4. Success / failure candidates near 0x1077dcae0
+    # 4. Function containing request (0x1077dc8f4..0x1077dcb00) and callbacks in sp+0x78 / sp+0x30
+    print('\nDisassembly 0x1077dc8f4..0x1077dcae8:')
+    for ins in dis.disasm(binary[va_to_off(0x1077dc8f4):va_to_off(0x1077dcae8)], 0x1077dc8f4):
+        print(f'{ins.address:#x}: {ins.mnemonic} {ins.op_str}')
+
+    def decode_ptr(p_val):
+        if p_val == 0:
+            return 0
+        if 0x100000000 <= p_val < 0x140000000:
+            return p_val
+        cand = 0x100000000 + (p_val & 0xffffffff)
+        if va_to_off(cand) is not None:
+            return cand
+        return 0
+
+    # Check prologues in the surrounding 0x1000 bytes after 0x1077dcb44 too
+    print('\nPrologue hits across whole __TEXT (max 20 near 0x1077dc000..0x107800000):')
     prologue = bytes.fromhex('ff4301d1f44f03a9fd7b04a9fd030191')
-    w_start = va_to_off(0x1077dc000)
-    w_end = va_to_off(0x1077e0000)
-    p = w_start
-    print('\nPrologues in 0x1077dc000..0x1077e0000:')
+    p = va_to_off(0x1077d0000)
+    wend = va_to_off(0x107900000)
+    hits = []
     while True:
-        p = binary.find(prologue, p, w_end)
+        p = binary.find(prologue, p, wend)
         if p < 0:
             break
-        va = vm + p - fileoff
-        print(' ', hex(va))
+        hits.append(hex(vm + p - fileoff))
         p += 4
-    print('\nDisassembly 0x1077dc8e0..0x1077dcb00:')
-    for ins in dis.disasm(binary[va_to_off(0x1077dc8e0):va_to_off(0x1077dcb00)], 0x1077dc8e0):
-        print(f'{ins.address:#x}: {ins.mnemonic} {ins.op_str}')
-    print('\nDisassembly 0x1077dcb40..0x1077dd300 (first 80 insns):')
-    for idx, ins in enumerate(dis.disasm(binary[va_to_off(0x1077dcb40):va_to_off(0x1077dd300)], 0x1077dcb40)):
-        if idx >= 80:
-            break
-        print(f'{ins.address:#x}: {ins.mnemonic} {ins.op_str}')
+    print(' ', hits[:25])
 
-    # 5. SPTOfflineManagerImplementation ObjC metadata + ivars + init method
-    cls_name_off = binary.find(b'SPTOfflineManagerImplementation\0')
-    if cls_name_off >= 0:
-        cls_name_va = vm + cls_name_off - fileoff
-        print('\nSPTOfflineManagerImplementation cstring VA:', hex(cls_name_va))
-        # Search __objc_classlist or class_ro_t pointers referencing cls_name_va (either plain or chained)
-        # In arm64 Mach-O chained fixups, low 36 or 43 bits = vm_off = va - 0x100000000 (if bit63==0 and bit62==0)
-        target_off = cls_name_va - 0x100000000
-        for segname, svm, svsz, sfo, sfs, _ in segments:
-            if not segname.startswith(b'__DATA'):
-                continue
-            chunk = binary[sfo:sfo+sfs]
-            for pos in range(0, len(chunk) - 8, 8):
-                val = struct.unpack_from('<Q', chunk, pos)[0]
-                if (val & 0x7fffffffff) == cls_name_va or (val & 0xfffffffff) == target_off:
-                    ro_off = sfo + pos - 24
-                    ro_va = svm + (pos - 24)
-                    flags, start_iv, size_iv, res_iv, ivar_layout, name_p, base_meths, base_prots, ivars_p, weak_l, props_p = struct.unpack_from('<IIIIQQQQQQQ', binary, ro_off)
-                    print(f'Candidate class_ro_t at {hex(ro_va)}: instanceStart={start_iv} instanceSize={size_iv} baseMeths={hex(base_meths)} ivars={hex(ivars_p)}')
-                    def decode_ptr(p_val):
-                        if p_val == 0:
-                            return 0
-                        if 0x100000000 <= p_val < 0x140000000:
-                            return p_val
-                        # chained rebase ptr: low 36 bits offset from 0x100000000 (or low 43 bits)
-                        cand = 0x100000000 + (p_val & 0xffffffff)
-                        if va_to_off(cand) is not None:
-                            return cand
-                        return 0
-                    iv_va = decode_ptr(ivars_p)
-                    if iv_va:
-                        iv_off = va_to_off(iv_va)
-                        entsize, count = struct.unpack_from('<II', binary, iv_off)
-                        print(f'  Ivars ({count}):')
-                        for j in range(min(count, 20)):
-                            e_off = iv_off + 8 + j * entsize
-                            off_ptr, n_ptr, t_ptr, align, sz = struct.unpack_from('<QQQII', binary, e_off)
-                            o_va = decode_ptr(off_ptr)
-                            n_va = decode_ptr(n_ptr)
-                            t_va = decode_ptr(t_ptr)
-                            iv_val = struct.unpack_from('<i', binary, va_to_off(o_va))[0] if o_va else -1
-                            n_bytes = binary[va_to_off(n_va):binary.index(b'\0', va_to_off(n_va))].decode('utf-8', 'replace') if n_va else '?'
-                            t_bytes = binary[va_to_off(t_va):binary.index(b'\0', va_to_off(t_va))].decode('utf-8', 'replace') if t_va else '?'
-                            print(f'    +{iv_val:#x} {n_bytes} ({t_bytes})')
-                    m_va = decode_ptr(base_meths)
-                    if m_va:
-                        m_off = va_to_off(m_va)
-                        m_entsize, m_count = struct.unpack_from('<II', binary, m_off)
-                        print(f'  Methods ({m_count}, entsize={m_entsize}):')
-                        is_small = (m_entsize & 0x7fffffff) == 12
-                        for j in range(min(m_count, 40)):
-                            e_off = m_off + 8 + j * (m_entsize & 0x7fffffff)
-                            if is_small:
-                                n_rel, t_rel, imp_rel = struct.unpack_from('<iii', binary, e_off)
-                                m_e_va = m_va + 8 + j * 12
-                                # in small method lists, name_rel points to selref or cstring
-                                n_target = m_e_va + n_rel
-                                n_target_off = va_to_off(n_target)
-                                # if selref, dereference
-                                sel_ptr = decode_ptr(struct.unpack_from('<Q', binary, n_target_off)[0]) if n_target_off else 0
-                                if sel_ptr and va_to_off(sel_ptr):
-                                    s_off = va_to_off(sel_ptr)
-                                    m_name = binary[s_off:binary.index(b'\0', s_off)].decode('utf-8', 'replace')
-                                elif n_target_off:
-                                    m_name = binary[n_target_off:binary.index(b'\0', n_target_off)].decode('utf-8', 'replace')
-                                else:
-                                    m_name = '?'
-                                imp_va = m_e_va + 8 + imp_rel
-                            else:
-                                n_p, t_p, i_p = struct.unpack_from('<QQQ', binary, e_off)
-                                n_va = decode_ptr(n_p)
-                                imp_va = decode_ptr(i_p)
-                                m_name = binary[va_to_off(n_va):binary.index(b'\0', va_to_off(n_va))].decode('utf-8', 'replace') if n_va else '?'
-                            print(f'    {m_name} -> {hex(imp_va)}')
-                            if 'initWithScheduler' in m_name or 'stateForTrackWithURL' in m_name or 'makeEntityAvailableOffline' in m_name:
-                                ioff = va_to_off(imp_va)
-                                if ioff:
-                                    for idx, ins in enumerate(dis.disasm(binary[ioff:ioff+160], imp_va)):
-                                        if idx >= 35:
-                                            break
-                                        print(f'      {ins.address:#x}: {ins.mnemonic} {ins.op_str}')
+    # 5. Inspect SPTOfflineManagerImplementation methods that touch _offlineManager (+0x8)
+    for label, m_va in [
+        ('stateForTrackWithURL_block', 0x1088060d8),
+        ('timeIntervalBeforeOfflineExpire', 0x1094e73dc),
+        ('numberOfOfflineLists', 0x1069a1664),
+        ('availabilityForEntityWithURL', 0x10772dc3c),
+        ('resetEntityOfflineAvailabilityWithURL', 0x1076af44c),
+        ('invalidate', 0x102f93ac0),
+    ]:
+        print(f'\nMethod {label} @ {hex(m_va)}:')
+        ioff = va_to_off(m_va)
+        for idx, ins in enumerate(dis.disasm(binary[ioff:ioff+160], m_va)):
+            if idx >= 40:
+                break
+            print(f'  {ins.address:#x}: {ins.mnemonic} {ins.op_str}')
 
-    # 6. Callers of setter (0x10999f300) and pointers to setter / OfflineManager C++ RTTI
-    print('\nCallers (BL) of setter 0x10999f300:')
+    # 6. Find pointers to setter (0x10999f300) in __DATA* (vtable check) and B/BL/ADRP refs in __TEXT
     target_va = 0x10999f300
-    callers = []
+    target_off = target_va - 0x100000000
+    print('\nPointers to setter 0x10999f300 in __DATA*:')
+    for segname, svm, svsz, sfo, sfs, _ in segments:
+        if not segname.startswith(b'__DATA'):
+            continue
+        chunk = binary[sfo:sfo+sfs]
+        for pos in range(0, len(chunk) - 8, 8):
+            val = struct.unpack_from('<Q', chunk, pos)[0]
+            if (val & 0x7fffffffff) == target_va or (val & 0xfffffffff) == target_off:
+                ref_va = svm + pos
+                print(f'  {segname.decode()} @ {hex(ref_va)} (raw={hex(val)})')
+                # dump surrounding 16 slots around ref_va
+                for delta in range(-12, 16):
+                    s_pos = pos + delta * 8
+                    if 0 <= s_pos <= len(chunk) - 8:
+                        sv = decode_ptr(struct.unpack_from('<Q', chunk, s_pos)[0])
+                        print(f'    [{delta:+d}] {hex(svm + s_pos)}: {hex(sv)}')
+
+    # Also find B / BL instructions to 0x10999f300
+    print('\nB/BL to setter 0x10999f300:')
+    b_hits = []
     for off in range(fileoff, fileoff + filesize - 4, 4):
         w = struct.unpack_from('<I', binary, off)[0]
-        if (w & 0xfc000000) == 0x94000000:
+        if (w & 0x7c000000) == 0x14000000:
             imm = w & 0x03ffffff
             if imm & 0x02000000:
                 imm -= 0x04000000
             pc = vm + off - fileoff
             if pc + imm * 4 == target_va:
-                callers.append(pc)
-    print('  BL hits:', [hex(c) for c in callers[:15]])
+                b_hits.append((hex(pc), 'BL' if (w & 0x80000000) else 'B'))
+    print(' ', b_hits[:20])
 
-    print('\nOfflineManager RTTI / vtable candidates:')
-    for m in re.finditer(rb'N7spotify[^\x00]{0,80}OfflineManager[^\x00]{0,60}', binary):
-        s_va = vm + m.start() - fileoff
-        print('  RTTI string:', hex(s_va), m.group().decode('utf-8', 'replace'))
-        # find pointers to s_va in __DATA*
-        t_off = s_va - 0x100000000
-        for segname, svm, svsz, sfo, sfs, _ in segments:
-            if not segname.startswith(b'__DATA'):
-                continue
-            chunk = binary[sfo:sfo+sfs]
-            for pos in range(0, len(chunk) - 8, 8):
-                val = struct.unpack_from('<Q', chunk, pos)[0]
-                if (val & 0x7fffffffff) == s_va or (val & 0xfffffffff) == t_off:
-                    ti_name_ref = svm + pos
-                    print('    typeinfo name ref at', hex(ti_name_ref))
-                    # typeinfo struct starts 8 bytes before name pointer (at ti_name_ref - 8)
-                    ti_va = ti_name_ref - 8
-                    ti_off = ti_va - 0x100000000
-                    for seg2, svm2, _, sfo2, sfs2, _ in segments:
-                        if not seg2.startswith(b'__DATA'):
-                            continue
-                        ch2 = binary[sfo2:sfo2+sfs2]
-                        for p2 in range(0, len(ch2) - 8, 8):
-                            v2 = struct.unpack_from('<Q', ch2, p2)[0]
-                            if (v2 & 0x7fffffffff) == ti_va or (v2 & 0xfffffffff) == ti_off:
-                                # vtable starts 8 bytes AFTER typeinfo pointer!
-                                vtable_va = svm2 + p2 + 8
-                                print('    -> vtable VA:', hex(vtable_va))
+    # Search for ADRP+ADD refs to 0x10999f300 in __text
+    text_vm, text_fo, text_sz = text_sections[0][1], text_sections[0][3], text_sections[0][2]
+    print('\nADRP+ADD refs to 0x10999f300:')
+    page = target_va & ~0xfff
+    poff = target_va & 0xfff
+    adrp_hits = []
+    for off in range(text_fo, text_fo + text_sz - 8, 4):
+        w = struct.unpack_from('<I', binary, off)[0]
+        if (w & 0x9f000000) == 0x90000000:
+            pc = vm + off - fileoff
+            immhi = (w >> 5) & 0x7ffff
+            immlo = (w >> 29) & 3
+            imm = (immhi << 2) | immlo
+            if imm & (1 << 20):
+                imm -= (1 << 21)
+            if ((pc & ~0xfff) + (imm << 12)) == page:
+                reg = w & 0x1f
+                w2 = struct.unpack_from('<I', binary, off + 4)[0]
+                if (w2 & 0xffc003ff) == (0x91000000 | (reg << 5) | reg) and ((w2 >> 10) & 0xfff) == poff:
+                    adrp_hits.append(hex(pc))
+    print(' ', adrp_hits[:20])
+
+    # Check instructions reading +0x348/+0x350 in __text around 0x10999f300 (+- 0x100000)
+    print('\nFunctions referencing +0x348/+0x350 near OfflineManager:')
+    # Look for ldr w?, [x?, #0x348] or ldp w?, w?, [x?, #0x348]
+    r_hits = []
+    for off in range(text_fo, text_fo + text_sz - 4, 4):
+        w = struct.unpack_from('<I', binary, off)[0]
+        # ldr wRt, [xRn, #0x348] -> 0xb9434800 mask 0xffc00000
+        if (w & 0xffc00000) == 0xb9434800:
+            r_hits.append(hex(vm + off - fileoff))
+    print('  ldr w?, [x?, #0x348] count:', len(r_hits), 'sample:', r_hits[:15])
