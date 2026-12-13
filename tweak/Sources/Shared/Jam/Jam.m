@@ -2,6 +2,7 @@
 #import "Core/SGLog.h"
 #import "Core/SGFlagForce.h"
 #import "Shared/Navigation/Links.h"
+#import "Shared/AdBlock/AdBlock.h"
 #import "Jam.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
@@ -107,13 +108,13 @@ BOOL SGJamForceUserCapabilities(id target) {
 
 static NSString *(*orig_productStateStringForKey)(id, SEL, NSString *);
 static NSString *swizzled_productStateStringForKey(id self, SEL _cmd, NSString *key) {
-    NSString *forced = SGJamProductStateValueForKey(key);
+    NSString *forced = SGJamProductStateValueForKey(key) ?: SGPremiumProductStateValueForKey(key);
     return forced ?: (orig_productStateStringForKey ? orig_productStateStringForKey(self, _cmd, key) : nil);
 }
 
 static id (*orig_productStateSubscript)(id, SEL, NSString *);
 static id swizzled_productStateSubscript(id self, SEL _cmd, NSString *key) {
-    NSString *forced = SGJamProductStateValueForKey(key);
+    NSString *forced = SGJamProductStateValueForKey(key) ?: SGPremiumProductStateValueForKey(key);
     return forced ?: (orig_productStateSubscript ? orig_productStateSubscript(self, _cmd, key) : nil);
 }
 

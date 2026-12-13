@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Taurus Downloads: patch verified Spotify 9.1.90/9.1.94 builds and compile the companion.
+"""Taurus Downloads: patch verified Spotify 9.1.90/9.1.94/9.2.8 builds and compile the companion.
 
     build_downloads.py <decrypted Spotify.ipa> --out-ipa <patched.ipa> --out-dylib <SpotifyAudioProbe.dylib>
 
@@ -93,6 +93,7 @@ def main():
         "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-nullability-completeness",
         "-Werror=implicit-function-declaration", "-I" + str(ROOT / "src"), "-DSAP_ENABLE_WAV_CAPTURE=0",
         "-DSAP_SPOTIFY_9194=" + str(int(profile.version == "9.1.94")),
+        "-DSAP_SPOTIFY_928=" + str(int(profile.version == "9.2.8")),
         *(ROOT / "src" / name for name in SOURCE_FILES),
         "-framework", "AudioToolbox", "-framework", "Foundation", "-framework", "UIKit",
         "-framework", "AVFAudio", "-framework", "CoreGraphics", "-framework", "AVFoundation",

@@ -38,6 +38,16 @@ void SGResetAdBlock(void);
 NSData *SGPatchCustomize(NSData *body);
 NSData *SGPatchBootstrap(NSData *body);
 
+// Premium.m: Spotify 9.2's account attributes (nebula/v1/configuration/attributes) and remote
+// configuration (remote-config-resolver/v3/configuration), which carry the product state and
+// feature flags the core enforces. nil when the bytes do not parse.
+NSData *SGPatchAccountAttributes(NSData *body);
+NSData *SGPatchRemoteConfiguration(NSData *body);
+
+// Premium.m: forced SPTCoreProductState getter values when Fake Premium is enabled (matches
+// EeveePremiumForce; returns nil for keys left to the server or Jam).
+NSString *SGPremiumProductStateValueForKey(NSString *key);
+
 // Premium.m: the plan badge (GetYourPremiumBadge), the drawer's plan row (v1/GetPremiumPlanRow) and
 // the Your Premium page's data (GetPlanOverview), rewritten so the badge reads the plan name from the
 // first render and the page lists the plan's benefits. nil when the bytes do not parse.

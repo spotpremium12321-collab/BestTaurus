@@ -44,7 +44,17 @@ SPOTIFY_9194 = NativeProfile(
     0x1094900d8, 0x109490160, (0x10cbe6700, 0x10cbe6900, 0x10cbe6b00),
     0x10d46b910)
 
-PROFILES = (SPOTIFY_9190, SPOTIFY_9194)
+SPOTIFY_928 = NativeProfile(
+    '9.2.8', bytes.fromhex('2a0f170d0bcb30119aa4c7830f500060'),
+    0x10999f300, 0x10d8f0f00, bytes.fromhex('e6031eaa8e4f5094fe0306aafd7b11a9'),
+    0x1077dcae0, 0x1077dcad4, 0x1080e0de8,
+    bytes.fromhex('ff0306d1fc6f12a9fa6713a9f85f14a9f65715a9f44f16a9fd7b17a9fdc30591f50305aaf40300aafc0308aa08404239'),
+    0x1080e0e4c, bytes.fromhex('f60301aa5f080071480080520815881a5f00007113159f1a'),
+    0x10d8f0d00, 0x10ae93108, bytes.fromhex('50a70190105a45f900021fd6'),
+    0x10832ff84, 0x1056bfccc, (0x10d8f0700, 0x10d8f0900, 0x100023b00),
+    0x10e1e8158)
+
+PROFILES = (SPOTIFY_9190, SPOTIFY_9194, SPOTIFY_928)
 
 
 def profile_for_uuid(uuid):
@@ -55,4 +65,8 @@ def profile_for_uuid(uuid):
 
 
 def conditional_header(render):
-    return '#if SAP_SPOTIFY_9194\n' + render(SPOTIFY_9194) + '#else\n' + render(SPOTIFY_9190) + '#endif\n'
+    return (
+        '#if SAP_SPOTIFY_928\n' + render(SPOTIFY_928)
+        + '#elif SAP_SPOTIFY_9194\n' + render(SPOTIFY_9194)
+        + '#else\n' + render(SPOTIFY_9190) + '#endif\n'
+    )

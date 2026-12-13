@@ -227,7 +227,7 @@ static BOOL nativeState(id wrapper,void **manager,uintptr_t *image,NSMutableDict
     // function (analysis/queue_track_limit.txt @0x10533b28c) compares against these same
     // limits before it returns TOO_MANY_TRACKS(19). Cross-checked against analysis/queue_restriction_refs.txt.
     uint8_t data[8 + SAPQuotaFieldBytes];
-    if(!readMemory(pointer+SAPQuotaLegacyBase-8,data,sizeof(data)))return NO;
+    if(!readMemory(pointer+SAPQuotaBase-8,data,sizeof(data)))return NO;
     int32_t currentTracks,currentEpisodes;
     memcpy(&currentTracks,data,4);memcpy(&currentEpisodes,data+4,4);
     SAPQuotaFields quota;
@@ -236,10 +236,24 @@ static BOOL nativeState(id wrapper,void **manager,uintptr_t *image,NSMutableDict
     out[@"music_limit"]=@(quota.musicLimit);out[@"music_duration_seconds"]=@(quota.musicDuration);
     out[@"episode_limit"]=@(quota.episodeLimit);out[@"episode_duration_seconds"]=@(quota.episodeDuration);out[@"abp_duration_seconds"]=@(quota.audiobookDuration);
     out[@"supported_build"]=@YES;*manager=(void *)pointer;
-    // Флаги самой очереди офлайна. Смещения сняты отладчиком на этой же сборке
-    // (build/device-v14/queue_breakpoint.py): manager+0x220, вот что отвечает на
-    // вопрос «почему трек стоит в waiting» — сеть, политика соединения, лицензия.
+    // Флаги самой очереди офлайна: manager+0x220 на 9.1.90/9.1.94,
+    // manager+0x238/+0x2d4/+0x2e8 на 9.2.8.
     out[@"queue_flags_valid"]=@NO;
+#if SAP_SPOTIFY_928
+    uint8_t flags[0x10];uint8_t allowSpotifyTracks=0;uint32_t syncLevel=0;
+    if(readMemory(pointer+0x238,flags,sizeof(flags)) &&
+       readMemory(pointer+0x2d4,&allowSpotifyTracks,sizeof(allowSpotifyTracks)) &&
+       readMemory(pointer+0x2e8,&syncLevel,sizeof(syncLevel))) {
+        if(flags[1]<=1&&flags[2]<=1&&allowSpotifyTracks<=1&&syncLevel<=64) {
+            out[@"queue_flags_valid"]=@YES;
+            out[@"online"]=@(flags[1]);out[@"connection_allows_offlining"]=@(flags[2]);
+            out[@"sync_level"]=@(syncLevel);out[@"allow_spotify_tracks"]=@(allowSpotifyTracks);
+            if(flags[4]<=1)out[@"track_license_expired"]=@(flags[4]);
+            if(flags[5]<=1)out[@"episode_license_expired"]=@(flags[5]);
+            if(flags[9]<=1)out[@"disk_full"]=@(flags[9]);
+        }
+    }
+#else
     uint8_t flags[0x30];
     if(readMemory(pointer+0x220,flags,sizeof(flags))) {
         uint32_t syncLevel;memcpy(&syncLevel,flags+0x18,4);
@@ -252,6 +266,7 @@ static BOOL nativeState(id wrapper,void **manager,uintptr_t *image,NSMutableDict
             if(flags[9]<=1)out[@"disk_full"]=@(flags[9]);
         }
     }
+#endif
     return YES;
 }
 static void requestQuotaRaise(NSString *trigger) {
@@ -406,7 +421,7 @@ void SAPPrepareNativeOffline(BOOL (^stillRequested)(void),void (^completion)(BOO
         if(stillRequested&&!stillRequested()) { [operation finish:NO reason:SAPL(@"Подготовка отменена.",@"Preparation cancelled.") report:nil];return; }
         void *manager=NULL;uintptr_t image=0;NSMutableDictionary *before=[NSMutableDictionary dictionary];
         // The app's invalidate method clears wrapper+8. Read it only on its queue.
-        if(!nativeState(wrapper,&manager,&image,before)) { [operation finish:NO reason:SAPL(@"Нативный менеджер завершён или сборка Spotify не совпадает с проверенной 9.1.90.",@"The native manager has shut down, or this Spotify build does not match the verified Downloads engine.") report:nil];return; }
+        if(!nativeState(wrapper,&manager,&image,before)) { [operation finish:NO reason:SAPL(@"Нативный менеджер завершён или сборка Spotify не совпадает с проверенным движком загрузки.",@"The native manager has shut down, or this Spotify build does not match the verified Downloads engine.") report:nil];return; }
         // v16: previously only raised the quota when it was exactly (0,0) — the
         // "never synced" sentinel. A real account can sync a small nonzero limit
         // (this is what capped the user's playlist download after a handful of

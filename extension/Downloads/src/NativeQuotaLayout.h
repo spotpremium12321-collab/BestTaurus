@@ -5,9 +5,18 @@
 #include <string.h>
 
 // Restriction-setter disassembly places these five fields in the same order
-// on 9.1.90/9.1.94 and in the candidate 9.2.8 setter. The base moves; the
-// 9.2.8 value is evidence for further investigation, NOT an enabled profile.
-enum { SAPQuotaLegacyBase = 0x2b8, SAPQuota928CandidateBase = 0x350, SAPQuotaFieldBytes = 0x28 };
+// on 9.1.90/9.1.94 (base 0x2b8) and 9.2.8 (base 0x350).
+enum {
+    SAPQuotaLegacyBase = 0x2b8,
+    SAPQuota928Base = 0x350,
+    SAPQuota928CandidateBase = SAPQuota928Base,
+#if SAP_SPOTIFY_928
+    SAPQuotaBase = SAPQuota928Base,
+#else
+    SAPQuotaBase = SAPQuotaLegacyBase,
+#endif
+    SAPQuotaFieldBytes = 0x28
+};
 typedef struct {
     int32_t musicLimit, episodeLimit;
     int64_t musicDuration, episodeDuration, audiobookDuration;

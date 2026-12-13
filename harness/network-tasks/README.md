@@ -8,7 +8,8 @@ The transport and Premium/feed body transforms are fixtures; no network requests
 Checks AVFoundation aggregate and single-asset tasks whose request getters throw, custom
 unsupported task subclasses, original-request fallback, media resume, the login grace period,
 Premium refetch cancellation, Pendragon message-fetch variants and login grace period, blocked ad replies,
-buffered config transforms and cached 304 replay.
+buffered config transforms and cached 304 replay, and Spotify 9.2 account-attributes and
+remote-configuration patching with unconditional (validator-free) requests.
 AVFoundation tasks must pass through without invoking either unsupported request getter.
 
 Set `ADNETWORK_SOURCE=/path/to/AdNetwork.x` to compare an earlier version of the hooks.

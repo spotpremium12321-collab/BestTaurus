@@ -5,8 +5,16 @@
 
 #pragma mark - account attributes
 
-// A string goes in as one, a number as a bool.
-static NSDictionary<NSString *, id> *forcedAttributes(void) {
+static BOOL downloadsCompanionPresent(void) {
+    Class found = NSClassFromString(@"SAPTaurusBridge");
+    SEL versionSelector = @selector(interfaceVersion);
+    if (!found || ![found respondsToSelector:versionSelector]) return NO;
+    NSInteger (*version)(id, SEL) = (NSInteger (*)(id, SEL))[found methodForSelector:versionSelector];
+    return version(found, versionSelector) >= 1;
+}
+
+// A string goes in as string_value (4), a CFBoolean as bool_value (2), and an integer NSNumber as long_value (3).
+static NSDictionary<NSString *, id> *forcedAttributes(BOOL includeOffline) {
     NSISO8601DateFormatter *iso = [NSISO8601DateFormatter new];
     iso.timeZone = [NSTimeZone timeZoneWithAbbreviation:@"UTC"];
     NSString *yearOn = [iso stringFromDate:[NSCalendar.currentCalendar dateByAddingUnit:NSCalendarUnitYear value:1 toDate:NSDate.date options:0]];
@@ -45,6 +53,12 @@ static NSDictionary<NSString *, id> *forcedAttributes(void) {
         @"libspotify": @YES,
         @"mobile": @YES,
     } mutableCopy];
+    if (includeOffline) {
+        attributes[@"offline"] = @YES;
+        attributes[@"can-use-offline"] = @YES;
+        attributes[@"max-offline-tracks"] = @(10000);
+        attributes[@"max-offline-downloads-per-device"] = @(10000);
+    }
     if (SGJamUsesAccountIdentity()) [attributes removeObjectsForKeys:@[
         @"catalogue", @"financial-product", @"name", @"type", @"product-expiry", @"subscription-enddate", @"is-eligible-premium-unboxing",
     ]];
@@ -67,14 +81,21 @@ static BOOL stripped(NSString *key) {
 }
 
 static SGPBField *attributeEntry(NSString *key, id value) {
-    SGPBField *attribute = [value isKindOfClass:NSString.class] ? SGPBString(4, value) : SGPBVarint(2, [value boolValue]);
+    SGPBField *attribute;
+    if ([value isKindOfClass:NSString.class]) {
+        attribute = SGPBString(4, value);
+    } else if (CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) {
+        attribute = SGPBVarint(2, [value boolValue] ? 1 : 0);
+    } else {
+        attribute = SGPBVarint(3, (uint64_t)[value longLongValue]);
+    }
     return SGPBBytes(1, SGPBSerialize(@[SGPBString(1, key), SGPBBytes(2, SGPBSerialize(@[attribute]))]));
 }
 
-static NSData *patchAttributes(NSData *response) {
+static NSData *patchAttributes(NSData *response, BOOL includeOffline) {
     NSMutableArray<SGPBField *> *fields = SGPBParse(response);
     if (!fields) return nil;
-    NSDictionary<NSString *, id> *forced = forcedAttributes();
+    NSDictionary<NSString *, id> *forced = forcedAttributes(includeOffline);
     NSMutableArray<SGPBField *> *out = [NSMutableArray array];
     NSMutableSet<NSString *> *seen = [NSMutableSet set];
     for (SGPBField *field in fields) {
@@ -452,7 +473,7 @@ static NSData *patchUcs(NSData *ucs) {
     }
     SGPBField *attributes = SGPBFirst(fields, 3);
     if (!attributes) [fields addObject:(attributes = SGPBBytes(3, nil))];
-    if (attributes.wire == 2) attributes.payload = patchAttributes(attributes.payload) ?: attributes.payload;
+    if (attributes.wire == 2) attributes.payload = patchAttributes(attributes.payload, NO) ?: attributes.payload;
     return SGPBSerialize(fields);
 }
 
@@ -462,6 +483,89 @@ NSData *SGPatchCustomize(NSData *body) {
 
 NSData *SGPatchBootstrap(NSData *body) {
     return SGPBEdit(body, @[@2, @1, @1, @1], ^NSData *(NSData *ucs) { return patchUcs(ucs); });
+}
+
+#pragma mark - Spotify 9.2 product state
+
+// On 9.2 the account attributes the core enforces arrive over HTTP at
+// nebula/v1/configuration/attributes as an AccountAttributesResponse: a map of
+// accountAttributes entries, the same shape patchAttributes already rewrites
+// inside bootstrap/customize. Without this, the core reloads the Free
+// attributes from its own cache and queue/on-demand stay Free even though the
+// plan badge already reads Premium.
+static BOOL hasAccountAttributes(NSData *body) {
+    NSArray<SGPBField *> *fields = SGPBParse(body);
+    for (SGPBField *field in fields) {
+        if (field.number != 1 || field.wire != 2) continue;
+        if (SGPBText(SGPBFirst(SGPBParse(field.payload), 1))) return YES;
+    }
+    return NO;
+}
+
+NSData *SGPatchAccountAttributes(NSData *body) {
+    if (!hasAccountAttributes(body)) return nil;
+    return patchAttributes(body, downloadsCompanionPresent());
+}
+
+// 9.2's remote configuration is a ResolveResponse wrapping the configuration
+// patchConfiguration already rewrites, at field 1. It replaces the bootstrap
+// and customize responses for feature flags, so it needs the same treatment.
+static BOOL hasRemoteConfiguration(NSData *body) {
+    SGPBField *configuration = SGPBFirst(SGPBParse(body), 1);
+    if (!configuration || configuration.wire != 2) return NO;
+    NSArray<SGPBField *> *inner = SGPBParse(configuration.payload);
+    return SGPBFirst(inner, 3) != nil || SGPBFirst(inner, 1) != nil;
+}
+
+NSData *SGPatchRemoteConfiguration(NSData *body) {
+    if (!hasRemoteConfiguration(body)) return nil;
+    return SGPBEdit(body, @[@1], ^NSData *(NSData *configuration) { return patchConfiguration(configuration); });
+}
+
+NSString *SGPremiumProductStateValueForKey(NSString *key) {
+    if (![key isKindOfClass:NSString.class] || !SGFlag(SGKeyFakePremium, YES)) return nil;
+    static NSDictionary<NSString *, NSString *> *coreKeys;
+    static NSDictionary<NSString *, NSString *> *identityKeys;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        identityKeys = @{
+            @"type": @"premium",
+            @"catalogue": @"premium",
+            @"product": @"premium",
+            @"name": @"Spotify Premium",
+            @"financial-product": @"pr:premium,tc:0",
+        };
+        coreKeys = @{
+            @"player-license": @"premium",
+            @"player-license-v2": @"premium",
+            @"ads": @"0",
+            @"ab-ad-player-targeting": @"0",
+            @"allow-advertising-id-transmission": @"0",
+            @"restrict-advertising-id-transmission": @"1",
+            @"audio-ad-frequency": @"0",
+            @"video-ad-frequency": @"0",
+            @"ad-formats": @"",
+            @"on-demand": @"1",
+            @"unrestricted": @"1",
+            @"shuffle-eligible": @"1",
+            @"high-bitrate": @"1",
+            @"streaming-rules": @"",
+            @"previous-streaming-rules": @"",
+            @"shuffle": @"0",
+            @"shuffle-mode": @"0",
+            @"pick-and-shuffle": @"0",
+            @"forced_logout": @"",
+            @"forced_logout_abroad_since": @"",
+            @"force_logout": @"",
+            @"logout_required": @"0",
+            @"session_invalidated": @"0",
+        };
+    });
+    if (!SGJamUsesAccountIdentity()) {
+        NSString *identity = identityKeys[key];
+        if (identity) return identity;
+    }
+    return coreKeys[key];
 }
 
 #pragma mark - plan badge, plan row, plan overview

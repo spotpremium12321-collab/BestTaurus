@@ -15,7 +15,9 @@
 static BOOL ads, premium;
 static NSDate *started;
 static NSObject *cacheLock;
-static NSData *cachedCustomize;   // the last rewritten customize body, for a 304 and the re-fetches
+static NSData *cachedCustomize;     // the last rewritten customize body, for a 304 and the re-fetches
+static NSData *cachedNebula;        // the last rewritten nebula/v1/configuration/attributes body
+static NSData *cachedRemoteConfig;  // the last rewritten remote-config-resolver/v3/configuration body
 static char kBufferKey, kServedKey, kPassKey, kCoreAdKey;
 
 typedef NS_ENUM(NSInteger, SGNet) { SGNetPass, SGNetBlock, SGNetPatch };
@@ -30,6 +32,12 @@ static BOOL has(NSString *text, NSString *needle) {
 
 static BOOL isBootstrap(NSString *path) { return has(path, @"v1/bootstrap"); }
 static BOOL isCustomize(NSString *path) { return has(path, @"v1/customize"); }
+
+// Spotify 9.2 carries the enforced product state and feature flags here instead
+// of (only) in bootstrap/customize. Both answer 304 with no body once cached,
+// so their requests also go out without cache validators (unconditional below).
+static BOOL isNebulaAttributes(NSString *path) { return has(path, @"nebula/v1/configuration/attributes"); }
+static BOOL isRemoteConfiguration(NSString *path) { return has(path, @"remote-config-resolver/v3/configuration"); }
 
 // The plan endpoints: the drawer's badge, its plan row and the Your Premium page's data, rewritten
 // by Premium.m so the badge reads the plan name on the first frame.
@@ -102,7 +110,7 @@ static SGNet classify(NSURL *url) {
     if (premium && isLogout(path)) return SGNetBlock;
     if (ads && isAd(url, path)) return SGNetBlock;
     if (premium && elapsed() > 30 && isRefetch(path)) return SGNetBlock;
-    if (premium && (isBootstrap(path) || isCustomize(path))) return SGNetPatch;
+    if (premium && (isBootstrap(path) || isCustomize(path) || isNebulaAttributes(path) || isRemoteConfiguration(path))) return SGNetPatch;
     if (premium && isPlan(path)) return SGNetPatch;
     if (ads && isFeed(path)) return SGNetPatch;
     return SGNetPass;
@@ -110,6 +118,23 @@ static SGNet classify(NSURL *url) {
 
 static NSData *cached(void) {
     @synchronized (cacheLock) { return cachedCustomize; }
+}
+
+static NSData *cachedConfigFor(NSString *path) {
+    @synchronized (cacheLock) {
+        if (isCustomize(path)) return cachedCustomize;
+        if (isNebulaAttributes(path)) return cachedNebula;
+        if (isRemoteConfiguration(path)) return cachedRemoteConfig;
+        return nil;
+    }
+}
+
+static void storeCachedConfigFor(NSString *path, NSData *data) {
+    @synchronized (cacheLock) {
+        if (isCustomize(path)) cachedCustomize = data;
+        else if (isNebulaAttributes(path)) cachedNebula = data;
+        else if (isRemoteConfiguration(path)) cachedRemoteConfig = data;
+    }
 }
 
 static NSData *json(NSString *text) {
@@ -135,14 +160,16 @@ static NSData *patched(NSURL *url, NSData *body) {
     if (has(path, @"/scrollsita/")) return SGStripNowPlayingFeed(body);
     if (isFeed(path)) return SGStripFeed(body);
     SGAdBlockSawOne(@"Config rewrites");
-    NSData *result = isBootstrap(path) ? SGPatchBootstrap(body) : SGPatchCustomize(body);
+    NSData *result = nil;
+    if (isBootstrap(path)) result = SGPatchBootstrap(body);
+    else if (isNebulaAttributes(path)) result = SGPatchAccountAttributes(body);
+    else if (isRemoteConfiguration(path)) result = SGPatchRemoteConfiguration(body);
+    else result = SGPatchCustomize(body);
     if (!result) {
         SGLog(@"could not rewrite %@, passed through", path);
         return nil;
     }
-    if (isCustomize(path)) {
-        @synchronized (cacheLock) { cachedCustomize = result; }
-    }
+    storeCachedConfigFor(path, result);
     SGAdBlockCountOne(@"Config rewrites");
     SGLog(@"rewrote %@, %lu -> %lu bytes", path, (unsigned long)body.length, (unsigned long)result.length);
     return result;
@@ -158,11 +185,12 @@ static void deliver(id<NSURLSessionDataDelegate> delegate, NSURLSession *session
     objc_setAssociatedObject(task, &kPassKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-// A customize the server says has not changed, answered with the rewritten one from last time.
+// A config/customize the server says has not changed, answered with the rewritten one from last time.
 static NSHTTPURLResponse *replayFor(NSURLSessionTask *task, NSURLResponse *response) {
     if (!premium || ![response isKindOfClass:NSHTTPURLResponse.class] || ((NSHTTPURLResponse *)response).statusCode != 304) return nil;
     NSURL *url = SGURLSessionTaskURL(task);
-    if (!isCustomize(url.path.lowercaseString ?: @"") || !cached()) return nil;
+    NSString *path = url.path.lowercaseString ?: @"";
+    if (!cachedConfigFor(path)) return nil;
     objc_setAssociatedObject(task, &kServedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return [[NSHTTPURLResponse alloc] initWithURL:url statusCode:200 HTTPVersion:@"HTTP/2.0" headerFields:@{}];
 }
@@ -208,10 +236,22 @@ static void complete(id<NSURLSessionDataDelegate> delegate, NSURLSession *sessio
                 finish(error);
                 return;
             }
-            // Nothing to rewrite: a 304, or a body of no bytes. The delegate is told of a body either
-            // way, since a completion with none hangs some readers.
+            // Nothing to rewrite: a 304, or a body of no bytes. Replay the last rewritten copy when
+            // available; never hand an empty body to nebula attributes or remote configuration, since
+            // that clears the core's product state instead of letting it keep its own cache.
             if (!buffer) {
-                deliver(delegate, session, task, (isCustomize(path) ? cached() : nil) ?: [NSData data]);
+                NSData *replay = cachedConfigFor(path);
+                if (replay) {
+                    deliver(delegate, session, task, replay);
+                    finish(nil);
+                    return;
+                }
+                if (isNebulaAttributes(path) || isRemoteConfiguration(path)) {
+                    SGLog(@"no body to rewrite for %@, left untouched", path);
+                    finish(error);
+                    return;
+                }
+                deliver(delegate, session, task, [NSData data]);
                 finish(nil);
                 return;
             }
@@ -228,7 +268,7 @@ static void complete(id<NSURLSessionDataDelegate> delegate, NSURLSession *sessio
     SGJamObserveResponse(task, response);
     NSHTTPURLResponse *replay = replayFor(task, response);
     %orig(session, task, replay ?: response, handler);
-    if (replay) deliver((id)self, session, task, cached());
+    if (replay) deliver((id)self, session, task, cachedConfigFor(SGURLSessionTaskURL(task).path.lowercaseString ?: @""));
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
     SGJamObserveData(task, data);
@@ -244,7 +284,7 @@ static void complete(id<NSURLSessionDataDelegate> delegate, NSURLSession *sessio
     SGJamObserveResponse(task, response);
     NSHTTPURLResponse *replay = replayFor(task, response);
     %orig(session, task, replay ?: response, handler);
-    if (replay) deliver((id)self, session, task, cached());
+    if (replay) deliver((id)self, session, task, cachedConfigFor(SGURLSessionTaskURL(task).path.lowercaseString ?: @""));
 }
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveData:(NSData *)data {
     SGJamObserveData(task, data);
@@ -310,17 +350,22 @@ static void complete(id<NSURLSessionDataDelegate> delegate, NSURLSession *sessio
 
 // The config comes back 304 with no body when the app holds a copy of it and asks whether that is still
 // current, and a copy taken while Spoof Premium was off is the server's own: the mod then has nothing to
-// rewrite, and the account stays free until the server changes the config (device 2026-09-21). So the two
-// go out without the question, and the server always answers in full.
+// rewrite, and the account stays free until the server changes the config (device 2026-09-21). On 9.2
+// nebula/v1/configuration/attributes and remote-config-resolver/v3/configuration behave the same way even
+// before validators appear on the request, so URLCache must also be bypassed unconditionally on those two.
 static NSURLRequest *unconditional(NSURLRequest *request) {
     NSString *host = request.URL.host.lowercaseString ?: @"", *path = request.URL.path.lowercaseString ?: @"";
-    if (!(has(host, @"spotify") || has(host, @"spclient")) || !(isBootstrap(path) || isCustomize(path))) return nil;
-    if (![request valueForHTTPHeaderField:@"If-None-Match"] && ![request valueForHTTPHeaderField:@"If-Modified-Since"]) return nil;
+    if (!(has(host, @"spotify") || has(host, @"spclient"))) return nil;
+    BOOL isConfig92 = isNebulaAttributes(path) || isRemoteConfiguration(path);
+    BOOL isLegacy = isBootstrap(path) || isCustomize(path);
+    if (!isConfig92 && !isLegacy) return nil;
+    BOOL hasValidators = [request valueForHTTPHeaderField:@"If-None-Match"] || [request valueForHTTPHeaderField:@"If-Modified-Since"];
+    if (!isConfig92 && !hasValidators && request.cachePolicy == NSURLRequestReloadIgnoringLocalCacheData) return nil;
     NSMutableURLRequest *plain = [request mutableCopy];
     [plain setValue:nil forHTTPHeaderField:@"If-None-Match"];
     [plain setValue:nil forHTTPHeaderField:@"If-Modified-Since"];
     plain.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
-    SGLog(@"premium: %@ sent without its validators", path);
+    SGLog(@"premium: %@ sent unconditionally", path);
     return plain;
 }
 
@@ -329,11 +374,14 @@ static NSURLRequest *unconditional(NSURLRequest *request) {
 - (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request {
     return %orig(unconditional(request) ?: request);
 }
+- (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request completionHandler:(void (^)(NSData *, NSURLResponse *, NSError *))handler {
+    return %orig(unconditional(request) ?: request, handler);
+}
 %end
 %end
 
 // The sessions Spotify makes are __NSURLSessionLocal; hooked as well only when that class answers
-// dataTaskWithRequest: itself, since a hook on an inherited method would sit on NSURLSession's twice.
+// the method itself, since a hook on an inherited method would sit on NSURLSession's twice.
 %group PremiumLocalRequests
 %hook __NSURLSessionLocal
 - (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request {
@@ -342,6 +390,23 @@ static NSURLRequest *unconditional(NSURLRequest *request) {
 %end
 %end
 
+%group PremiumLocalRequestsCompletion
+%hook __NSURLSessionLocal
+- (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request completionHandler:(void (^)(NSData *, NSURLResponse *, NSError *))handler {
+    return %orig(unconditional(request) ?: request, handler);
+}
+%end
+%end
+
+static void installAdsProductStateHook(void) {
+    Class cls = objc_getClass("SPTAdsProductState") ?: objc_getClass("_TtC18AdsPlatform_AdsAPI15AdsProductState");
+    if (!cls) return;
+    SEL sel = NSSelectorFromString(@"adsEnabled");
+    Method method = class_getInstanceMethod(cls, sel);
+    if (!method) return;
+    method_setImplementation(method, imp_implementationWithBlock(^BOOL(id self) { return NO; }));
+}
+
 %ctor {
     ads = SGFlag(SGKeyHideAds, YES);
     premium = SGFlag(SGKeyFakePremium, YES);
@@ -349,13 +414,19 @@ static NSURLRequest *unconditional(NSURLRequest *request) {
     started = NSDate.date;
     cacheLock = [NSObject new];
     %init;
+    installAdsProductStateHook();
     if (premium) {
         %init(Premium);
         %init(PremiumRequests);
-        SEL selector = @selector(dataTaskWithRequest:);
         Class local = objc_getClass("__NSURLSessionLocal");
-        Method own = local ? class_getInstanceMethod(local, selector) : NULL;
-        if (own && own != class_getInstanceMethod(NSURLSession.class, selector)) %init(PremiumLocalRequests);
+        if (local) {
+            SEL sel1 = @selector(dataTaskWithRequest:);
+            Method own1 = class_getInstanceMethod(local, sel1);
+            if (own1 && own1 != class_getInstanceMethod(NSURLSession.class, sel1)) %init(PremiumLocalRequests);
+            SEL sel2 = @selector(dataTaskWithRequest:completionHandler:);
+            Method own2 = class_getInstanceMethod(local, sel2);
+            if (own2 && own2 != class_getInstanceMethod(NSURLSession.class, sel2)) %init(PremiumLocalRequestsCompletion);
+        }
     }
     SGRequireClasses(@[@"SPTDataLoaderService", @"_TtC26Connectivity_HttpClientKit20HttpClientURLSession",
                        @"SPTCoreURLSessionDataDelegate"]);
