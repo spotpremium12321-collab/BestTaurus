@@ -43,9 +43,13 @@ for name, paths in missing:
 print('\n--- Endpoint & Premium/Badge probe ---')
 for term in [
     'nebula/v1/configuration/attributes',
+    'nebula',
+    'configuration/attributes',
     'remote-config-resolver',
     'v1/bootstrap',
+    'bootstrap',
     'v1/customize',
+    'customize',
     'GetYourPremiumBadge',
     'GetPremiumPlanRow',
     'GetPlanOverview',
@@ -58,9 +62,15 @@ for term in [
     print(f'{term}: {term.encode() in binary}')
 
 for label, pattern in [
-    ('SideDrawer classes', rb'_TtC\d+SideDrawer[^\x00]{0,100}'),
-    ('Badge/Plan endpoints', rb'[A-Za-z0-9_./-]*(?:PremiumBadge|PlanRow|PlanOverview|pam-view-service)[A-Za-z0-9_./-]*'),
-    ('OauthAccessTokenBridge', rb'_TtC[^\x00]{0,100}OauthAccessTokenBridge[^\x00]{0,40}'),
+    ('URLs/paths with nebula|bootstrap|customize|attributes|remote-config|ucs',
+     rb'[A-Za-z0-9_./:-]*(?:nebula|bootstrap|customize|configuration/attributes|remote-config-resolver|ucs/v\d|pam-view-service|GetYourPremiumBadge|GetPremiumPlanRow|GetPlanOverview)[A-Za-z0-9_./:-]*'),
+    ('Frameworks in IPA', None),
 ]:
+    if pattern is None:
+        frameworks = [n for n in archive.namelist() if '/Frameworks/' in n and n.endswith('.framework/' + n.rsplit('/', 2)[-2].replace('.framework', ''))]
+        print('Framework binaries:', len(frameworks), frameworks[:20])
+        continue
     matches = sorted({m.decode('utf-8', 'replace') for m in re.findall(pattern, binary)})
-    print(f'{label} ({len(matches)}):', ', '.join(matches[:25]))
+    print(f'{label} ({len(matches)}):')
+    for m in matches[:60]:
+        print(' ', m)
