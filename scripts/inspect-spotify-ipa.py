@@ -39,38 +39,3 @@ print('Literal hook names present:', len(hooks) - len(missing), '/', len(hooks))
 print('Not found as literal strings (not proof a hook is broken):')
 for name, paths in missing:
     print(name, ', '.join(paths))
-
-print('\n--- Endpoint & Premium/Badge probe ---')
-for term in [
-    'nebula/v1/configuration/attributes',
-    'nebula',
-    'configuration/attributes',
-    'remote-config-resolver',
-    'v1/bootstrap',
-    'bootstrap',
-    'v1/customize',
-    'customize',
-    'GetYourPremiumBadge',
-    'GetPremiumPlanRow',
-    'GetPlanOverview',
-    'YourPremiumBadge',
-    'pam-view-service',
-    'SPTCoreProductState',
-    'SPTAuthSessionImplementation',
-    'OauthAccessTokenBridge',
-]:
-    print(f'{term}: {term.encode() in binary}')
-
-for label, pattern in [
-    ('URLs/paths with nebula|bootstrap|customize|attributes|remote-config|ucs',
-     rb'[A-Za-z0-9_./:-]*(?:nebula|bootstrap|customize|configuration/attributes|remote-config-resolver|ucs/v\d|pam-view-service|GetYourPremiumBadge|GetPremiumPlanRow|GetPlanOverview)[A-Za-z0-9_./:-]*'),
-    ('Frameworks in IPA', None),
-]:
-    if pattern is None:
-        frameworks = [n for n in archive.namelist() if '/Frameworks/' in n and n.endswith('.framework/' + n.rsplit('/', 2)[-2].replace('.framework', ''))]
-        print('Framework binaries:', len(frameworks), frameworks[:20])
-        continue
-    matches = sorted({m.decode('utf-8', 'replace') for m in re.findall(pattern, binary)})
-    print(f'{label} ({len(matches)}):')
-    for m in matches[:60]:
-        print(' ', m)

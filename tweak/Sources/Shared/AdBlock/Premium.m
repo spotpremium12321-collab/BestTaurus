@@ -464,6 +464,89 @@ NSData *SGPatchBootstrap(NSData *body) {
     return SGPBEdit(body, @[@2, @1, @1, @1], ^NSData *(NSData *ucs) { return patchUcs(ucs); });
 }
 
+#pragma mark - Spotify 9.2 product state
+
+// On 9.2 the account attributes the core enforces arrive over HTTP at
+// nebula/v1/configuration/attributes as an AccountAttributesResponse: a map of
+// accountAttributes entries, the same shape patchAttributes already rewrites
+// inside bootstrap/customize. Without this, the core reloads the Free
+// attributes from its own cache and queue/on-demand stay Free even though the
+// plan badge already reads Premium.
+static BOOL hasAccountAttributes(NSData *body) {
+    NSArray<SGPBField *> *fields = SGPBParse(body);
+    for (SGPBField *field in fields) {
+        if (field.number != 1 || field.wire != 2) continue;
+        if (SGPBText(SGPBFirst(SGPBParse(field.payload), 1))) return YES;
+    }
+    return NO;
+}
+
+NSData *SGPatchAccountAttributes(NSData *body) {
+    if (!hasAccountAttributes(body)) return nil;
+    return patchAttributes(body);
+}
+
+// 9.2's remote configuration is a ResolveResponse wrapping the configuration
+// patchConfiguration already rewrites, at field 1. It replaces the bootstrap
+// and customize responses for feature flags, so it needs the same treatment.
+static BOOL hasRemoteConfiguration(NSData *body) {
+    SGPBField *configuration = SGPBFirst(SGPBParse(body), 1);
+    if (!configuration || configuration.wire != 2) return NO;
+    NSArray<SGPBField *> *inner = SGPBParse(configuration.payload);
+    return SGPBFirst(inner, 3) != nil || SGPBFirst(inner, 1) != nil;
+}
+
+NSData *SGPatchRemoteConfiguration(NSData *body) {
+    if (!hasRemoteConfiguration(body)) return nil;
+    return SGPBEdit(body, @[@1], ^NSData *(NSData *configuration) { return patchConfiguration(configuration); });
+}
+
+NSString *SGPremiumProductStateValueForKey(NSString *key) {
+    if (![key isKindOfClass:NSString.class] || !SGFlag(SGKeyFakePremium, YES)) return nil;
+    static NSDictionary<NSString *, NSString *> *coreKeys;
+    static NSDictionary<NSString *, NSString *> *identityKeys;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        identityKeys = @{
+            @"type": @"premium",
+            @"catalogue": @"premium",
+            @"product": @"premium",
+            @"name": @"Spotify Premium",
+            @"financial-product": @"pr:premium,tc:0",
+        };
+        coreKeys = @{
+            @"player-license": @"premium",
+            @"player-license-v2": @"premium",
+            @"ads": @"0",
+            @"ab-ad-player-targeting": @"0",
+            @"allow-advertising-id-transmission": @"0",
+            @"restrict-advertising-id-transmission": @"1",
+            @"audio-ad-frequency": @"0",
+            @"video-ad-frequency": @"0",
+            @"ad-formats": @"",
+            @"on-demand": @"1",
+            @"unrestricted": @"1",
+            @"shuffle-eligible": @"1",
+            @"high-bitrate": @"1",
+            @"streaming-rules": @"",
+            @"previous-streaming-rules": @"",
+            @"shuffle": @"0",
+            @"shuffle-mode": @"0",
+            @"pick-and-shuffle": @"0",
+            @"forced_logout": @"",
+            @"forced_logout_abroad_since": @"",
+            @"force_logout": @"",
+            @"logout_required": @"0",
+            @"session_invalidated": @"0",
+        };
+    });
+    if (!SGJamUsesAccountIdentity()) {
+        NSString *identity = identityKeys[key];
+        if (identity) return identity;
+    }
+    return coreKeys[key];
+}
+
 #pragma mark - plan badge, plan row, plan overview
 
 // The badge's text: the same key and default as the sidebar badge setting (App/Pages.h), read here

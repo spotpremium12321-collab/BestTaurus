@@ -9,6 +9,8 @@ void SGAdBlockSawOne(NSString *label) {}
 void SGAdBlockCountOne(NSString *label) {}
 NSData *SGPatchBootstrap(NSData *body) { return [@"bootstrap" dataUsingEncoding:NSUTF8StringEncoding]; }
 NSData *SGPatchCustomize(NSData *body) { return [@"premium" dataUsingEncoding:NSUTF8StringEncoding]; }
+NSData *SGPatchAccountAttributes(NSData *body) { return [@"nebula-premium" dataUsingEncoding:NSUTF8StringEncoding]; }
+NSData *SGPatchRemoteConfiguration(NSData *body) { return [@"remote-premium" dataUsingEncoding:NSUTF8StringEncoding]; }
 NSData *SGPatchPremiumBadge(NSData *body) { return body; }
 NSData *SGPatchPremiumPlanRow(NSData *body) { return body; }
 NSData *SGPatchPlanOverview(NSData *body) { return body; }
@@ -136,7 +138,53 @@ int main(void) {
         require([delegate.received isEqual:json(@"premium")], @"Buffered config still reaches the Premium transform");
         NSHTTPURLResponse *notModified = [[NSHTTPURLResponse alloc] initWithURL:customize.current.URL statusCode:304 HTTPVersion:nil headerFields:nil];
         require(replayFor(customize, notModified).statusCode == 200, @"Cached Premium config still replays for 304");
-        puts("PASS: unsupported and aggregate task passthrough; media resume; login/refetch rules; ad blocking; config rewrite and 304 replay");
+
+        // Spotify 9.2 product state: account attributes and remote configuration
+        // are patched like bootstrap/customize, never deliver empty bytes when
+        // uncached without a body, and their requests bypass URLCache and
+        // validators unconditionally.
+        SGDelegate *emptyNebulaDelegate = [SGDelegate new];
+        SGRequestTask *emptyNebula = requestTask(@"https://spclient.wg.spotify.com/nebula/v1/configuration/attributes");
+        __block BOOL emptyFinished = NO;
+        complete(emptyNebulaDelegate, nil, emptyNebula, nil, ^(NSError *error) { emptyFinished = (error == nil); });
+        require(emptyFinished && emptyNebulaDelegate.received.length == 0,
+                @"Uncached empty account attributes do not deliver synthetic empty bytes");
+
+        SGDelegate *nebulaDelegate = [SGDelegate new];
+        SGRequestTask *nebula = requestTask(@"https://spclient.wg.spotify.com/nebula/v1/configuration/attributes");
+        require(classify(nebula.current.URL) == SGNetPatch, @"9.2 account attributes are patched");
+        require(holds(nebula, [@"original" dataUsingEncoding:NSUTF8StringEncoding]), @"Account attributes body is buffered");
+        complete(nebulaDelegate, nil, nebula, nil, ^(NSError *error) {});
+        require([nebulaDelegate.received isEqual:json(@"nebula-premium")], @"Account attributes reach the Premium transform");
+        NSHTTPURLResponse *nebula304 = [[NSHTTPURLResponse alloc] initWithURL:nebula.current.URL statusCode:304 HTTPVersion:nil headerFields:nil];
+        require(replayFor(nebula, nebula304).statusCode == 200, @"Cached account attributes replay for 304");
+
+        SGDelegate *remoteDelegate = [SGDelegate new];
+        SGRequestTask *remote = requestTask(@"https://spclient.wg.spotify.com/remote-config-resolver/v3/configuration");
+        require(classify(remote.current.URL) == SGNetPatch, @"9.2 remote configuration is patched");
+        require(holds(remote, [@"original" dataUsingEncoding:NSUTF8StringEncoding]), @"Remote configuration body is buffered");
+        complete(remoteDelegate, nil, remote, nil, ^(NSError *error) {});
+        require([remoteDelegate.received isEqual:json(@"remote-premium")], @"Remote configuration reaches the Premium transform");
+        NSHTTPURLResponse *remote304 = [[NSHTTPURLResponse alloc] initWithURL:remote.current.URL statusCode:304 HTTPVersion:nil headerFields:nil];
+        require(replayFor(remote, remote304).statusCode == 200, @"Cached remote configuration replays for 304");
+
+        for (NSString *address in @[@"https://spclient.wg.spotify.com/nebula/v1/configuration/attributes",
+                                    @"https://spclient.wg.spotify.com/remote-config-resolver/v3/configuration"]) {
+            NSMutableURLRequest *conditional = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:address]];
+            [conditional setValue:@"abc" forHTTPHeaderField:@"If-None-Match"];
+            [conditional setValue:@"yesterday" forHTTPHeaderField:@"If-Modified-Since"];
+            NSURLRequest *plain = unconditional(conditional);
+            require(plain && ![plain valueForHTTPHeaderField:@"If-None-Match"]
+                    && ![plain valueForHTTPHeaderField:@"If-Modified-Since"]
+                    && plain.cachePolicy == NSURLRequestReloadIgnoringLocalCacheData,
+                    @"9.2 product-state requests are sent without cache validators");
+
+            NSURLRequest *clean = [NSURLRequest requestWithURL:[NSURL URLWithString:address]];
+            NSURLRequest *bypass = unconditional(clean);
+            require(bypass && bypass.cachePolicy == NSURLRequestReloadIgnoringLocalCacheData,
+                    @"9.2 product-state requests bypass URLCache even without prior validators");
+        }
+        puts("PASS: unsupported and aggregate task passthrough; media resume; login/refetch rules; ad blocking; config rewrite and 304 replay; 9.2 account attributes and remote configuration");
     }
     return 0;
 }
