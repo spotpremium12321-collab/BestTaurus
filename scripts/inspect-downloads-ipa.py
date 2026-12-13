@@ -150,69 +150,70 @@ else:
             va = vm + aligned - fileoff
             print(f'Zero __TEXT cave gap: file {hex(aligned)}..{hex(ge)} (len {hex(ge-aligned)}), VA {hex(va)}, dist_setter={hex(abs(0x10999f300-va))}, dist_req={hex(abs(0x1077dcae0-va))}')
 
-    # 4. Invokers/managers for success/failure callbacks of request (0x1077dcae0)
-    for label, addr in [
-        ('cb1_mgr', 0x1016f2920),
-        ('cb1_inv', 0x10832ff84),
-        ('cb2_mgr', 0x1064bac4c),
-        ('cb2_inv', 0x1056bfccc),
-        ('state_lambda', 0x1088060d8),
-        ('avail_lambda', 0x102623170),
-        ('make_lambda', 0x105bc5590),
-        ('setter_b_caller', 0x1093da38c - 0x40),
-    ]:
-        print(f'\n{label} @ {hex(addr)} (bytes={binary[va_to_off(addr):va_to_off(addr)+16].hex()}):')
-        ioff = va_to_off(addr)
-        for idx, ins in enumerate(dis.disasm(binary[ioff:ioff+160], addr)):
-            if idx >= 35:
-                break
-            print(f'  {ins.address:#x}: {ins.mnemonic} {ins.op_str}')
+    # 1. Exact setter strings at 0x10bcb66f3..0x10bcb6780 and 0x10bc97c7e
+    print('\nSetter log cstrings:')
+    for sva in [0x10bcb66f3, 0x10bcb66fe, 0x10bcb670c, 0x10bcb6719, 0x10bcb6729, 0x10bcb673d, 0x10bcb6741, 0x10bcb6764, 0x10bc97c7e]:
+        soff = va_to_off(sva)
+        end_s = binary.index(b'\0', soff)
+        print(f'  {hex(sva)}: {binary[soff:end_s].decode("utf-8", "replace")!r}')
 
-    # 5. Find vtable start around 0x10e1e8380 (where setter 0x10999f300 lives)
+    # 2. Vtable boundary around 0x10e1e8158 (slots -75..-58 relative to 0x10e1e8380)
     dc_seg = next(s for s in segments if s[0] == b'__DATA_CONST')
     _, dc_vm, _, dc_fo, dc_fs, _ = dc_seg
     center = dc_fo + (0x10e1e8380 - dc_vm)
-    print('\nVtable scan around 0x10e1e8380 (slots -60..+10):')
-    for delta in range(-60, 10):
+    print('\nVtable start scan (0x10e1e8128..0x10e1e81b0):')
+    for delta in range(-75, -56):
         pos = center + delta * 8
         raw = struct.unpack_from('<Q', binary, pos)[0]
         va = dc_vm + pos - dc_fo
         dec = 0x100000000 + (raw & 0xfffffffff) if (raw and (raw >> 62) == 0) else raw
         in_text = vm <= dec < vm + filesize
-        print(f'  [{delta:+3d}] {hex(va)}: raw={hex(raw)} dec={hex(dec)} in_text={in_text}')
+        print(f'  [{delta:+3d}] {hex(va)} (from 0x10e1e8158: {(va-0x10e1e8158):+#x}): raw={hex(raw)} dec={hex(dec)} in_text={in_text}')
 
-    # Search for ADRP+ADD refs to 0x10e1e8100..0x10e1e8380 in __text
-    text_vm, text_fo, text_sz = text_sections[0][1], text_sections[0][3], text_sections[0][2]
-    print('\nADRP+ADD refs to 0x10e1e8100..0x10e1e8380 in __text:')
-    target_page = 0x10e1e8000
-    for off in range(text_fo, text_fo + text_sz - 8, 4):
-        w = struct.unpack_from('<I', binary, off)[0]
-        if (w & 0x9f000000) == 0x90000000:
-            pc = vm + off - fileoff
-            immhi = (w >> 5) & 0x7ffff
-            immlo = (w >> 29) & 3
-            imm = (immhi << 2) | immlo
-            if imm & (1 << 20):
-                imm -= (1 << 21)
-            if ((pc & ~0xfff) + (imm << 12)) == target_page:
-                reg = w & 0x1f
-                w2 = struct.unpack_from('<I', binary, off + 4)[0]
-                if (w2 & 0xffc003ff) == (0x91000000 | (reg << 5) | reg):
-                    add_imm = (w2 >> 10) & 0xfff
-                    if 0x100 <= add_imm <= 0x380:
-                        print(f'  {hex(pc)} -> {hex(target_page + add_imm)}')
+    # 3. Inspect vtable ref sites (0x105e2dff8, 0x10acab058), slot +0xb8 (0x1062598e0), and 0x106cc5d70
+    for label, addr, count in [
+        ('vt_ref_1', 0x105e2dfd0, 30),
+        ('vt_ref_2', 0x10acab030, 30),
+        ('slot_0xb8_numOfflineLists', 0x1062598e0, 25),
+        ('cb_target_0x106cc5d70', 0x106cc5d70, 35),
+        ('req_call_0x1077dcac0', 0x1077dcac0, 15),
+    ]:
+        print(f'\n{label} @ {hex(addr)}:')
+        ioff = va_to_off(addr)
+        for idx, ins in enumerate(dis.disasm(binary[ioff:ioff+count*4], addr)):
+            if idx >= count:
+                break
+            print(f'  {ins.address:#x}: {ins.mnemonic} {ins.op_str}')
 
-    # Check setter body 0x10999f300..0x10999f720
-    print('\nSetter full disassembly 0x10999f300..0x10999f700:')
-    ioff = va_to_off(0x10999f300)
-    for idx, ins in enumerate(dis.disasm(binary[ioff:ioff+0x400], 0x10999f300)):
-        if idx >= 160:
+    # 4. Scan all vtable entries from 0x10e1e8158 (0..0x280) for loads/stores on x0/x19 in [x?, #0x100..#0x400]
+    print('\nOfflineManager vtable slots (0x10e1e8158 + 0..0x2a0) memory accesses on [x?, #0x100..#0x3ff]:')
+    vt_fo = dc_fo + (0x10e1e8158 - dc_vm)
+    for slot in range(0, 85):
+        raw = struct.unpack_from('<Q', binary, vt_fo + slot * 8)[0]
+        fn = 0x100000000 + (raw & 0xfffffffff) if (raw and (raw >> 62) == 0) else raw
+        fn_off = va_to_off(fn)
+        if not fn_off or not (vm <= fn < vm + filesize):
+            print(f'  slot +{slot*8:#x} ({hex(fn)}): NOT IN TEXT (stop?)')
             break
-        print(f'  {ins.address:#x}: {ins.mnemonic} {ins.op_str}')
-    # Check OfflineManager methods near 0x10999a000..0x1099b0000 for +0x220/+0x228/+0x348/+0x350 accesses
-    print('\nNearby OfflineManager instructions touching +0x210..+0x280 or +0x340..+0x370:')
-    for off in range(va_to_off(0x10999a000), va_to_off(0x1099a8000), 4):
-        ins = next(dis.disasm(binary[off:off+4], vm + off - fileoff), None)
-        if ins and ('#0x2' in ins.op_str or '#0x34' in ins.op_str or '#0x35' in ins.op_str):
-            if '[' in ins.op_str:
-                print(f'  {ins.address:#x}: {ins.mnemonic} {ins.op_str}')
+        hits = []
+        for idx, ins in enumerate(dis.disasm(binary[fn_off:fn_off+240], fn)):
+            if idx >= 60:
+                break
+            if ins.mnemonic == 'ret' and idx < 25:
+                hits.append(f'ret@{idx}')
+            if '[' in ins.op_str and '#0x' in ins.op_str and 'sp' not in ins.op_str:
+                m = re.search(r'#0x([0-9a-f]+)', ins.op_str)
+                if m:
+                    imm_v = int(m.group(1), 16)
+                    if 0x100 <= imm_v <= 0x450:
+                        hits.append(f'{ins.mnemonic} {ins.op_str}')
+        if hits:
+            print(f'  +{slot*8:#04x} -> {hex(fn)}: {", ".join(hits[:8])}')
+
+    # 5. Also search __TEXT for `Offline` error/log strings or `TOO_MANY_TRACKS` / `current_tracks` / `queue`
+    print('\nSearch OfflineManager quota/queue strings near 0x10bcb6600..0x10bcb6a00:')
+    s0 = va_to_off(0x10bcb6500)
+    for m in re.finditer(rb'[A-Za-z0-9_ :.%-]{4,80}', binary[s0:s0+0x500]):
+        txt = m.group().decode('utf-8', 'replace')
+        if any(k in txt.lower() for k in ('offline', 'track', 'episode', 'limit', 'expir', 'device', 'queue', 'sync', 'online', 'licen', 'disk')):
+            print(f'  {hex(0x10bcb6500 + m.start())}: {txt!r}')
