@@ -39,3 +39,28 @@ print('Literal hook names present:', len(hooks) - len(missing), '/', len(hooks))
 print('Not found as literal strings (not proof a hook is broken):')
 for name, paths in missing:
     print(name, ', '.join(paths))
+
+print('\n--- Endpoint & Premium/Badge probe ---')
+for term in [
+    'nebula/v1/configuration/attributes',
+    'remote-config-resolver',
+    'v1/bootstrap',
+    'v1/customize',
+    'GetYourPremiumBadge',
+    'GetPremiumPlanRow',
+    'GetPlanOverview',
+    'YourPremiumBadge',
+    'pam-view-service',
+    'SPTCoreProductState',
+    'SPTAuthSessionImplementation',
+    'OauthAccessTokenBridge',
+]:
+    print(f'{term}: {term.encode() in binary}')
+
+for label, pattern in [
+    ('SideDrawer classes', rb'_TtC\d+SideDrawer[^\x00]{0,100}'),
+    ('Badge/Plan endpoints', rb'[A-Za-z0-9_./-]*(?:PremiumBadge|PlanRow|PlanOverview|pam-view-service)[A-Za-z0-9_./-]*'),
+    ('OauthAccessTokenBridge', rb'_TtC[^\x00]{0,100}OauthAccessTokenBridge[^\x00]{0,40}'),
+]:
+    matches = sorted({m.decode('utf-8', 'replace') for m in re.findall(pattern, binary)})
+    print(f'{label} ({len(matches)}):', ', '.join(matches[:25]))
